@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
 
 import { DndContext, closestCenter, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
 import CharVersions from "./components/CharVersions.jsx";
@@ -86,6 +86,7 @@ function migrateAliasesInText(text) {
 // are always reflected in existing characters without wiping user data.
 // ブロックIDのリネーム履歴。旧IDで保存されたデータを新IDに移行する。
 const LEGACY_BLOCK_IDS = { feature: 'outfit_detail' };
+const EMPTY_BLOCKS = Object.freeze([]);
 
 // ★保存のスリム化（2026-08-06全体見直し）：cats は BLOCKS_DEF の複製（1キャラ約40KB・
 //   997タグ）で、読み込み側の mergeCharacterBlocks が毎回 BLOCKS_DEF から作り直す
@@ -306,7 +307,7 @@ export default function Loom() {
   const sidebarLastTapRef = useRef({});
 
   const activeChar = characters.find(c => c.id === activeCharId) || characters[0];
-  const blocks = activeChar?.blocks || [];
+  const blocks = activeChar?.blocks || EMPTY_BLOCKS;
 
   const { syncStatus, syncErrToast, setSyncErrToast, syncErrCode, dataSizeToast, handleSignIn, handleForcePull, handleDeleteCloud, markRemoteApply } = useCloudSync({
     user, signInWithGoogle, loaded,
@@ -387,23 +388,28 @@ export default function Loom() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Storage: auto-save on change ──
-  // 最新の保存内容を作る関数を毎renderでrefに置く＝閉じ際フラッシュが古い状態を書かないため
+  // 確定した画面の状態を保存する。途中で中断されたrenderの値を閉じ際に書かない。
   const persistRef = useRef(null);
-  persistRef.current = () => saveState({
-    characters: characters.map(slimCharForSave),
-    history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight,
-    orderUpdatedAt, settingsUpdatedAt, deletedChars,
-  });
+  useLayoutEffect(() => {
+    persistRef.current = () => saveState({
+      characters: characters.map(slimCharForSave),
+      history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight,
+      orderUpdatedAt, settingsUpdatedAt, deletedChars,
+    });
+  }, [characters, history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight, orderUpdatedAt, settingsUpdatedAt, deletedChars]);
   useEffect(() => {
     if (!loaded) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(async () => {
       try {
-        await persistRef.current();
+        if (!await persistRef.current()) throw new Error('local save failed');
         setSaveStatus('saved');
         if (statusTimer.current) clearTimeout(statusTimer.current);
         statusTimer.current = setTimeout(() => setSaveStatus(''), 2600);
-      } catch { setSaveStatus('err'); }
+      } catch {
+        if (statusTimer.current) clearTimeout(statusTimer.current);
+        setSaveStatus('err');
+      }
     }, 800);
   }, [characters, history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight, orderUpdatedAt, settingsUpdatedAt, deletedChars, loaded]);
 
@@ -411,9 +417,14 @@ export default function Loom() {
   //   消えていた。pagehide／裏に回った瞬間に即保存（IndexedDBはbest-effort）。
   useEffect(() => {
     if (!loaded) return;
-    const flush = () => {
+    const flush = async () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
-      try { persistRef.current?.(); } catch {}
+      try {
+        if (await persistRef.current?.() === false) throw new Error('local save failed');
+      } catch {
+        if (statusTimer.current) clearTimeout(statusTimer.current);
+        setSaveStatus('err');
+      }
     };
     const onVis = () => { if (document.visibilityState === 'hidden') flush(); };
     window.addEventListener('pagehide', flush);
@@ -988,7 +999,7 @@ export default function Loom() {
   if (loraStr) finalPosText = finalPosText + (finalPosText ? ', ' : '') + loraStr;
   if (suffix) finalPosText = finalPosText + (finalPosText ? (tool.sep || ', ') : '') + suffix;
 
-  const naturalText = useMemo(() => naturalLang === 'ja' ? toNaturalJa(blocks) : toNaturalEn(blocks), [blocks, naturalLang]);
+  const naturalText = naturalLang === 'ja' ? toNaturalJa(blocks) : toNaturalEn(blocks);
   // Reset AI result when source text or language changes
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setAiResult(''); setAiError(''); }, [naturalText, naturalLang]);
@@ -1013,7 +1024,7 @@ export default function Loom() {
   };
   const blockTextColor = (b) => theme === 'light' ? (b.colorLight ?? b.color) : b.color;
   const tokenColor = textToCopy.length > LIMIT_LEN ? dangerColor : textToCopy.length > WARN_LEN ? warnColor : goodColor;
-  const conflicts = useMemo(() => detectConflicts(posText), [posText]);
+  const conflicts = detectConflicts(posText);
   // Map<tagLower, 'error'|'warn'> — 'error' wins if a tag appears in both levels
   const conflictTagMap = useMemo(() => {
     const m = new Map();

@@ -11,7 +11,7 @@
     "lint": "eslint src",
     "test": "playwright test",
     "test:ui": "playwright test --ui",
-    "precheck": "eslint src && vite build",
+    "precheck": "eslint src && node scripts/check-save.cjs && vite build",
     "roadmap": "node scripts/gen-roadmap.mjs"
   },
   "dependencies": {
@@ -27,7 +27,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.60.0",
-    "@vitejs/plugin-react": "^4.3.1",
+    "@vitejs/plugin-react": "^5.2.0",
     "autoprefixer": "^10.4.20",
     "eslint": "^10.4.0",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -35,7 +35,7 @@
     "playwright": "^1.60.0",
     "postcss": "^8.4.41",
     "tailwindcss": "^3.4.10",
-    "vite": "^5.4.0",
-    "vite-plugin-pwa": "^0.20.1"
+    "vite": "^8.3.1",
+    "vite-plugin-pwa": "^1.3.0"
   }
 }

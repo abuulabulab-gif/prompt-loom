@@ -1,8 +1,9 @@
 # LOOM — 本番プロジェクト（prompt-loom.com）
 
 汎用AIイラスト プロンプト構築・キャラクター管理アプリ。
-このフォルダは **段階B（本番化）** のスターターです。プロトタイプ（artifact）の全機能を
-Vite + React + IndexedDB(Dexie) + PWA 構成に移植した状態になっています。
+現行は Vite 8 + React 18 + IndexedDB(Dexie) + Firebase同期 + PWA。
+現在の機能・版は `src/data/changelog.js`（表示用の履歴は `ROADMAP.md`）、残件は `TASKS.md` を参照する。
+以下の機能一覧と段階B〜Cは初期移植時の記録で、現在の実装済み／未実装の判定には使わない。
 
 ---
 
@@ -16,12 +17,16 @@ Vite + React + IndexedDB(Dexie) + PWA 構成に移植した状態になってい
 ## セットアップ
 
 ```bash
-cd loom-app
-npm install
+cd projects/loom
+npm ci
 npm run dev      # 開発サーバ（http://localhost:5173）
 npm run build    # 本番ビルド → dist/
 npm run preview  # ビルド結果をローカル確認
+npm run precheck # 静的検査・保存失敗の回帰検査・配布ビルド
 ```
+
+Node.js 20.19以降または22.12以降のサポート対象系列を使う。09-29の実測はNode 24.16.0。
+依存監査は `npm audit`。09-29は0件。基盤更新の公開サイトへの反映は未実施。
 
 ## デプロイ（prompt-loom.com / XServer）
 
@@ -54,7 +59,7 @@ PWAのサービスワーカーは https 環境（独自ドメイン）で有効�
 
 ---
 
-## TODO（段階B〜Cでやること）
+## 初期移植時の計画（現行の残件はTASKS.md）
 
 優先度順。`docs/gemini-spec.md` の指示書も参照。
 
