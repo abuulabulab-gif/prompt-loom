@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.11.2',
+    ja: '新しい編集を始めたら、前の編集の「保存済み」表示を消すようにしました。端末に保存できない間は、キャラをバックアップする方法を日英で表示します。設定のバージョンを更新履歴と揃えました。',
+    en: 'Starting a new edit clears the previous saved indicator. Local save errors stay visible until saving succeeds and explain how to back up your character. Settings shows the version from the latest changelog entry.',
+  },
+  {
     v: 'v2.11.1',
     ja: '保存に失敗した場合に「保存済み」と表示される不具合を修正。画面更新と自動保存の処理を整理し、開発基盤と依存部品を更新。キャラ・タグ・設定の保存形式は維持。',
     en: 'Fixed a false saved indicator when local persistence fails. Updated rendering and autosave handling, build tools, and dependencies while preserving the character, tag, and settings storage format.',

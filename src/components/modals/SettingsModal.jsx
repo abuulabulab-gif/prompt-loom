@@ -2,7 +2,7 @@
 
 import { CHANGELOG } from '../../data/changelog.js';
 
-const APP_VERSION = 'v2.9';
+const APP_VERSION = CHANGELOG[0].v;
 
 const SHORTCUTS = (lang) => [
   {

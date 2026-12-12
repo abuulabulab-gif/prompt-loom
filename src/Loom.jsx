@@ -191,7 +191,7 @@ export default function Loom() {
   const [compareCharId, setCompareCharId] = useState(null);
   const [templateOpen, setTemplateOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [saveStatus, setSaveStatus] = useState('');
+  const [saveNotice, setSaveNotice] = useState(null);
   const [theme, setTheme] = useState('light');
   const [featureMakerOpen, setFeatureMakerOpen] = useState(false);
   const [featureMakerFilterBlock, setFeatureMakerFilterBlock] = useState(null);
@@ -390,28 +390,34 @@ export default function Loom() {
   // ── Storage: auto-save on change ──
   // 確定した画面の状態を保存する。途中で中断されたrenderの値を閉じ際に書かない。
   const persistRef = useRef(null);
+  const persist = useCallback(() => saveState({
+    characters: characters.map(slimCharForSave),
+    history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight,
+    orderUpdatedAt, settingsUpdatedAt, deletedChars,
+  }), [characters, history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight, orderUpdatedAt, settingsUpdatedAt, deletedChars]);
   useLayoutEffect(() => {
-    persistRef.current = () => saveState({
-      characters: characters.map(slimCharForSave),
-      history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight,
-      orderUpdatedAt, settingsUpdatedAt, deletedChars,
-    });
-  }, [characters, history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight, orderUpdatedAt, settingsUpdatedAt, deletedChars]);
+    persistRef.current = persist;
+  }, [persist]);
+  // 前の編集の「保存済み」は、新しい編集が確定した時点で表示を終える。
+  const savedCurrentEdit = saveNotice?.write === persist;
+  const saveFailed = saveNotice === 'err';
   useEffect(() => {
     if (!loaded) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(async () => {
       try {
-        if (!await persistRef.current()) throw new Error('local save failed');
-        setSaveStatus('saved');
+        if (!await persist()) throw new Error('local save failed');
+        if (persist !== persistRef.current) return;
+        setSaveNotice({ write: persist });
         if (statusTimer.current) clearTimeout(statusTimer.current);
-        statusTimer.current = setTimeout(() => setSaveStatus(''), 2600);
+        statusTimer.current = setTimeout(() => setSaveNotice(null), 2600);
       } catch {
+        if (persist !== persistRef.current) return;
         if (statusTimer.current) clearTimeout(statusTimer.current);
-        setSaveStatus('err');
+        setSaveNotice('err');
       }
     }, 800);
-  }, [characters, history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight, orderUpdatedAt, settingsUpdatedAt, deletedChars, loaded]);
+  }, [persist, loaded]);
 
   // ★閉じ際フラッシュ（2026-08-06）：800msデバウンスの最中にタブを閉じると最後の編集が
   //   消えていた。pagehide／裏に回った瞬間に即保存（IndexedDBはbest-effort）。
@@ -419,11 +425,15 @@ export default function Loom() {
     if (!loaded) return;
     const flush = async () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
+      const write = persistRef.current;
       try {
-        if (await persistRef.current?.() === false) throw new Error('local save failed');
+        const saved = await write?.();
+        if (saved === false) throw new Error('local save failed');
+        if (saved && write === persistRef.current) setSaveNotice(previous => previous === 'err' ? null : previous);
       } catch {
+        if (write !== persistRef.current) return;
         if (statusTimer.current) clearTimeout(statusTimer.current);
-        setSaveStatus('err');
+        setSaveNotice('err');
       }
     };
     const onVis = () => { if (document.visibilityState === 'hidden') flush(); };
@@ -3171,17 +3181,21 @@ export default function Loom() {
       )}
 
       {/* ── SAVE TOAST ── */}
-      {(saveStatus === 'saved' || saveStatus === 'err') && (
+      {(savedCurrentEdit || saveFailed) && (
         <div className="fixed top-[4.25rem] left-0 right-0 flex justify-center z-[500] pointer-events-none">
-          <div className="flex items-center gap-1.5 px-3.5 py-[0.4375rem] rounded-[1.25rem] text-xs font-mono font-semibold shadow-lg"
+          <div key={saveFailed ? 'err' : 'saved'} role={saveFailed ? 'alert' : 'status'}
+            className="mx-3 px-3.5 py-[0.4375rem] rounded-[1.25rem] text-center text-xs font-semibold shadow-lg"
             style={{
-              animation: 'loom-toast-full 2.6s ease-out forwards',
-              background: saveStatus === 'saved' ? goodColor + '20' : 'rgb(var(--c-red) / 0.15)',
-              border: `1px solid ${saveStatus === 'saved' ? goodColor + '50' : 'rgb(var(--c-red) / 0.4)'}`,
-              color: saveStatus === 'saved' ? goodColor : 'rgb(var(--c-red))',
+              animation: savedCurrentEdit ? 'loom-toast-full 2.6s ease-out forwards' : undefined,
+              background: savedCurrentEdit ? goodColor + '20' : 'rgb(var(--surface))',
+              border: `1px solid ${savedCurrentEdit ? goodColor + '50' : 'rgb(var(--c-red) / 0.4)'}`,
+              color: savedCurrentEdit ? goodColor : 'rgb(var(--c-red))',
               backdropFilter: 'blur(8px)',
             }}>
-            {saveStatus === 'saved' ? `💾 ${lang === 'ja' ? '保存済み' : 'Saved'}` : '⚠️ save err'}
+            {savedCurrentEdit
+              ? `💾 ${lang === 'ja' ? '保存済み' : 'Saved'}`
+              : (lang === 'ja' ? 'この端末に保存できませんでした。閉じる前に「バックアップ」からキャラを保存してください。'
+                               : 'Couldn’t save on this device. Use Backup to export your character before closing.')}
           </div>
         </div>
       )}
