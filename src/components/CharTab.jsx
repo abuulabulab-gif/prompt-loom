@@ -12,25 +12,13 @@ export default function CharTab({ c, isActive, isMobile, lang, canDelete, charCo
     position: 'relative',
   };
 
-  if (isMobile) {
-    return (
-      <div
-        ref={setNodeRef}
-        data-charid={c.id}
-        style={{ ...dragStyle, background: c.color, outline: isActive ? '2px solid white' : '2px solid transparent', outlineOffset: '2px' }}
-        className="w-[1.375rem] h-[1.375rem] rounded-full cursor-grab active:cursor-grabbing transition-opacity duration-150 flex-shrink-0"
-        title={c.name}
-        onClick={onSelect}
-        {...attributes}
-        {...listeners}
-      />
-    );
-  }
 
   return (
     <div
       ref={setNodeRef}
       data-charid={c.id}
+      aria-current={isActive ? "true" : undefined}
+      title={c.name}
       style={{
         ...dragStyle,
         background: isActive ? c.color + '22' : 'rgb(var(--surface-alt))',
@@ -43,15 +31,15 @@ export default function CharTab({ c, isActive, isMobile, lang, canDelete, charCo
     >
       <span style={{ background: c.color }} className="w-[0.4375rem] h-[0.4375rem] rounded-full flex-shrink-0 pointer-events-none" />
       <span className="text-xs pointer-events-none">{c.emoji}</span>
-      <span style={{ color: isActive ? charColor(c.color) : 'rgb(var(--text))' }} className="text-xs font-semibold whitespace-nowrap pointer-events-none">{c.name}</span>
-      <span
+      <span style={{ color: isActive ? charColor(c.color) : 'rgb(var(--text))' }} className="max-w-[9rem] truncate text-xs font-semibold whitespace-nowrap pointer-events-none">{c.name}</span>
+      {!isMobile && <span
         onClick={e => { e.stopPropagation(); onDuplicate(); }}
         title={lang === 'ja' ? '複製' : 'Dup'}
         className="text-dim text-[0.625rem] cursor-pointer px-px leading-none"
         onMouseOver={e => e.currentTarget.style.color = charColor(c.color)}
         onMouseOut={e => e.currentTarget.style.color = 'rgb(var(--dim))'}
-      >⊕</span>
-      {canDelete && (
+      >⊕</span>}
+      {!isMobile && canDelete && (
         <span
           onClick={e => { e.stopPropagation(); onDelete(); }}
           className="text-dim text-[0.625rem] cursor-pointer px-px leading-none"

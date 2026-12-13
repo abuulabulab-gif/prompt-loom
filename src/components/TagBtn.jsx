@@ -122,6 +122,7 @@ export default function TagBtn({ tag, color, lang, isFav, active, analyzed, disa
       )}
       <button
         disabled={disabled}
+        aria-pressed={Boolean(selectMode ? selected : active)}
         onClick={(e) => {
           // Suppress click when a long-press tooltip just fired
           if (longFired.current) { e.preventDefault(); return; }
@@ -136,11 +137,13 @@ export default function TagBtn({ tag, color, lang, isFav, active, analyzed, disa
         className={`bg-transparent border-none cursor-pointer font-mono tracking-tight ${large ? 'px-2.5 py-1.5 text-[0.9375rem]' : 'px-[0.4375rem] py-[0.1875rem] text-xs'} ${(active || selected) ? 'font-bold' : 'font-normal'}`}
       >
         {conflict === 'error' ? '⚠ ' : conflict === 'warn' ? '〜 ' : (analyzed && !active && !selectMode) ? '◎ ' : ''}
+        {!selectMode && active && '✓ '}
         {selectMode && selected ? '☑ ' : selectMode ? '☐ ' : ''}
         {lang === 'ja' ? tag.ja : tag.en}
       </button>
       {onToggleFav && !selectMode && (active || isFav) && (
         <button
+          aria-pressed={Boolean(isFav)} aria-label={lang === 'ja' ? tag.ja + 'をピン留め' : 'Pin ' + tag.en}
           onClick={e => { e.stopPropagation(); onToggleFav(); }}
           className={`bg-transparent border-l border-dim cursor-pointer leading-none ${large ? 'px-[0.4375rem] py-1.5 text-[0.8125rem]' : 'px-[0.3125rem] py-1 text-[0.625rem]'} ${isFav ? 'text-warn' : 'text-muted'}`}
         >★</button>

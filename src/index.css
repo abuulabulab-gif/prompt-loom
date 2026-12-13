@@ -57,8 +57,8 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
   --border: 188 196 220;
   --border-bright: 153 163 198;
   --text: 22 25 42;
-  --muted: 100 110 145;
-  --dim: 148 156 185;
+  --muted: 79 89 121;
+  --dim: 128 138 168;
   --panel: 238 240 247;
   --input-bg: 255 255 255;
   --output-border: 165 185 235;
@@ -126,4 +126,72 @@ input::placeholder, textarea::placeholder {
 }
 .tag-highlight {
   animation: tag-highlight-flash 1.2s ease-out;
+}
+
+/* Full-screen native dialogs keep focus and scrolling in the foreground. */
+.loom-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 1rem;
+  border: none;
+  background: transparent;
+  color: rgb(var(--text));
+}
+.loom-dialog::backdrop { background: rgb(7 12 30 / 0.62); backdrop-filter: blur(4px); }
+.loom-dialog.loom-search { justify-content: flex-start; padding-top: min(10dvh, 5rem); }
+html:has(.loom-dialog[open]) { overflow: hidden; }
+
+:is(button, [role="button"], input, select, textarea, summary):focus-visible {
+  outline: 2px solid rgb(var(--c-blue));
+  outline-offset: -2px;
+}
+button:not(:disabled):active { filter: brightness(.88); }
+button:disabled { cursor: not-allowed; }
+[id^="block-"] { scroll-margin-block-start: 7rem; }
+.loom-header > button, .loom-header > div > button { min-height: 2rem; font-size: .71875rem; padding-inline: .4rem; }
+.loom-output { max-height: 70dvh; box-shadow: 0 -4px 18px rgb(5 12 35 / .12); }
+.loom-output > div:last-child { scrollbar-width: thin; overscroll-behavior: contain; }
+.loom-characters select { max-width: 9rem; }
+@media (min-width: 900px) {
+  .loom-header { gap: .3rem; }
+  .loom-header > button, .loom-header > div > button { padding-inline: .375rem; font-family: inherit; }
+  .loom-output button { min-height: 1.75rem; }
+}
+
+@media (max-width: 899px) {
+  .loom-header { padding-inline: .625rem; gap: .375rem; }
+  .loom-header > button, .loom-header > div > button { padding-inline: .45rem; font-size: .6875rem; }
+  .loom-subtitle { display: none; }
+  .loom-tools, .loom-find, .loom-history, .loom-backup { order: 1; }
+  .loom-find { order: 0; }
+  .loom-account { margin-inline-start: auto; }
+}
+@media (min-width: 600px) and (max-width: 799px) {
+  .loom-header::before { content: ''; order: 1; flex-basis: 100%; height: 0; margin-block: -.1875rem; }
+  .loom-tools, .loom-find, .loom-history, .loom-backup { order: 1; flex: 1 0 auto; }
+  .loom-tools > button, .loom-backup > button { width: 100%; justify-content: center; }
+}
+@media (max-width: 599px) {
+  .loom-header { gap: .25rem; padding-block: .375rem; }
+  .loom-header > button, .loom-header > div > button { padding-inline: .375rem; }
+  .loom-tools-icon, .loom-history-icon, .loom-backup-icon { display: none; }
+  .loom-header > div:first-child { gap: .375rem; }
+  .loom-header > div:first-child .text-xl { font-size: 1rem; }
+  .loom-find { order: 1; }
+  .loom-header::before { content: ''; order: 1; flex-basis: 100%; height: 0; margin-block: -.125rem; }
+  .loom-tools, .loom-find, .loom-history, .loom-backup { flex: 1 0 auto; }
+  .loom-tools > button, .loom-backup > button { width: 100%; justify-content: center; }
+  .loom-characters { flex-wrap: wrap; gap: .125rem; padding-inline: .625rem; }
+  .loom-characters > div:first-child { flex-basis: 100%; }
+  .loom-characters > div:last-child { width: 100%; }
+  .loom-characters > div:last-child > button { flex-grow: 1; padding-inline: .375rem; }
+  .loom-output > div:last-child { padding-inline: .625rem; }
+  [id^="block-"] { scroll-margin-block-start: 6rem; }
 }

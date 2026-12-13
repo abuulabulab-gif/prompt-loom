@@ -253,13 +253,15 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
         )}
 
         {/* Toggle switch */}
-        <div
+        <button type="button" role="switch"
+          aria-label={lang === 'ja' ? block.name + 'を出力' : 'Include ' + block.nameEn}
+          aria-checked={block.enabled !== false}
           onClick={() => onUpdate({ enabled: block.enabled === false })}
           style={block.enabled !== false ? { background: blockColor } : undefined}
           className={`w-7 h-4 rounded-full relative cursor-pointer flex-shrink-0 transition-colors duration-200${block.enabled !== false ? '' : ' bg-dim'}`}
         >
-          <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-[left] duration-200 ${block.enabled !== false ? 'left-3.5' : 'left-0.5'}`} />
-        </div>
+          <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-[left] duration-200 ${block.enabled !== false ? 'left-3.5' : 'left-0.5'}`} />
+        </button>
 
         {/* Order badge */}
         {orderNum && (
@@ -321,7 +323,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
         </div>{/* END LEFT group */}
 
         {/* RIGHT: action buttons — never shrink, right-align when wrapping to 2nd row */}
-        <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto">
+        <div className="flex flex-wrap max-w-full justify-end items-center gap-1.5 ml-auto">
         {/* Analyze match badge */}
         {analyzedCount > 0 && (
           <span className="text-[0.5625rem] font-mono font-bold px-[0.3125rem] py-0.5 rounded flex-shrink-0"
@@ -332,6 +334,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
 
         {/* Lock */}
         <button
+          aria-pressed={Boolean(isLocked)} title={lang === 'ja' ? '編集をロック' : 'Lock editing'}
           onClick={() => onUpdate({ locked: !block.locked })}
           style={isLocked ? { border: `1px solid ${blockColor}`, color: blockColor } : undefined}
           className={`bg-transparent rounded-[0.3125rem] ${focusMode ? 'px-[0.5625rem] py-1 text-[0.8125rem]' : 'px-1.5 py-0.5 text-[0.625rem]'} cursor-pointer flex-shrink-0${isLocked ? '' : ' border border-dim text-dim'}`}
@@ -440,7 +443,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
         {/* Collapse block */}
         <button
           onClick={() => onUpdate({ collapsed: !block.collapsed })}
-          title={lang === 'ja' ? (block.collapsed ? '展開' : '折りたたむ') : (block.collapsed ? 'Expand' : 'Collapse')}
+          aria-expanded={!block.collapsed} title={lang === 'ja' ? (block.collapsed ? '展開' : '折りたたむ') : (block.collapsed ? 'Expand' : 'Collapse')}
           className={`bg-transparent border border-dim rounded-[0.3125rem] cursor-pointer text-muted ${focusMode ? 'text-[0.8125rem] px-2.5 py-1' : 'text-[0.625rem] px-1.5 py-0.5'}`}
         >{block.collapsed ? '▼' : '▲'}</button>
         </div>{/* END RIGHT group */}
@@ -655,14 +658,14 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
           {/* Strength + controls row */}
           <div className="my-[0.5625rem] mb-[0.6875rem]">
             <div className={isMobile ? 'relative' : undefined}>
-            <div className={`flex items-center ${isMobile ? 'flex-nowrap overflow-x-auto gap-[0.1875rem]' : `flex-wrap ${isCompact ? 'gap-[0.1875rem]' : 'gap-[0.3125rem]'}`}`}>
+            <div className={`flex items-center ${isMobile ? 'flex-wrap gap-1 whitespace-nowrap' : `flex-wrap ${isCompact ? 'gap-[0.1875rem]' : 'gap-[0.3125rem]'}`}`}>
               <span className={`${focusMode ? 'text-[0.8125rem]' : 'text-[0.625rem]'} font-mono font-semibold text-muted`}>{lang === 'ja' ? '強度:' : 'Str:'}</span>
 
               {(isMobile ? STRENGTHS.filter(s => s.v === '1.0' || s.v === '1.2') : STRENGTHS).map(s => (
                 <button key={s.v}
                   disabled={isLocked}
                   onClick={() => onUpdate({ strength: s.v })}
-                  title={s.v}
+                  aria-pressed={block.strength === s.v} title={s.v}
                   style={block.strength === s.v ? { background: blockColor + '22', border: `1px solid ${blockColor}`, color: blockColor } : undefined}
                   className={`rounded-[0.3125rem] cursor-pointer disabled:cursor-default font-mono whitespace-nowrap transition-all duration-[120ms] ${focusMode ? 'py-[0.3125rem] text-[0.8125rem]' : 'py-0.5 text-[0.625rem]'} ${isCompact ? 'px-1' : (focusMode ? 'px-2.5' : 'px-1.5')} ${block.strength === s.v ? 'font-bold' : 'font-normal border border-dim text-muted'}`}
                 >
@@ -793,7 +796,6 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
                 >🎲{displayPicks.length > 0 ? ' ↻' : ''}</button>
               )}
             </div>
-            {isMobile && <div aria-hidden className="pointer-events-none absolute right-0 top-0 h-full w-5" style={{ background: 'linear-gradient(to left, rgb(var(--surface)), transparent)' }} />}
             </div>
 
             {/* Search — always on its own row for clean layout */}

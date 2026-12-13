@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
+import Dialog from "./Dialog.jsx";
 import { hasTag } from "../data/constants.js";
 
 // ── Search utilities ──────────────────────────────────────────────────────────
@@ -56,153 +57,101 @@ function expandQuery(raw) {
   return [...terms];
 }
 
-function tagMatches(tag, raw) {
-  if (!raw.trim()) return false;
-  const terms = expandQuery(raw);
-  const enL = tag.en.toLowerCase();
-  const jaH = toHira(tag.ja).toLowerCase();
+const normalize = s => toHira(s.normalize('NFKC')).toLowerCase().replaceAll('_', ' ').trim();
 
-  return terms.some(t =>
-    enL.includes(t) || jaH.includes(toHira(t).toLowerCase())
-  ) || tag.ja.includes(raw.trim());
+function search(blocks, raw) {
+  const query = normalize(raw);
+  if (!query) return [];
+  // 「青髪」がある時に「青」「髪」のどちらかだけを含む候補で埋めない。
+  const terms = expandQuery(query).map(normalize);
+  const direct = [], related = [];
+  for (const block of blocks) {
+    if (block.id === 'negative') continue;
+    const seen = new Set();
+    const tags = [
+      ...block.cats.flatMap(cat => cat.t),
+      ...(block.customTags || []).map(ct => ({ en: ct.text, ja: ct.label || ct.text, isCustom: true })),
+    ];
+    for (const tag of tags) {
+      if (seen.has(tag.en)) continue;
+      seen.add(tag.en);
+      const names = [normalize(tag.en), normalize(tag.ja || tag.en)];
+      if (names.some(n => n.includes(query))) {
+        direct.push({ block, tag, exact: names.includes(query) });
+      } else if (terms.some(t => names.some(n => n.includes(t)))) related.push({ block, tag });
+    }
+  }
+  return direct.length ? direct.sort((a, b) => Number(b.exact) - Number(a.exact)) : related;
 }
-// ─────────────────────────────────────────────────────────────────────────────
 
-export default function GlobalTagSearch({ open, onClose, blocks, lang, onToggleTag }) {
+export default function GlobalTagSearch({ onClose, blocks, lang, onToggleTag, onJump, visibleBlocks }) {
   const [query, setQuery] = useState('');
-  const inputRef = useRef(null);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (open) { setQuery(''); setTimeout(() => inputRef.current?.focus(), 50); }
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = e => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  const catResults = query.trim().length < 1 ? [] : blocks
-    .filter(b => b.id !== 'negative')
-    .flatMap(block =>
-      block.cats.flatMap(cat =>
-        cat.t
-          .filter(tag => tagMatches(tag, query))
-          .map(tag => ({ tag, block, cat }))
-      )
-    );
-
-  const customResults = query.trim().length < 1 ? [] : blocks
-    .filter(b => b.id !== 'negative')
-    .flatMap(block =>
-      (block.customTags || [])
-        .map(ct => ({ en: ct.text, ja: ct.label || ct.text, isCustom: true }))
-        .filter(tag => tagMatches(tag, query))
-        .map(tag => ({ tag, block, cat: null }))
-    );
-
-  const results = [...catResults, ...customResults]
-    .filter((item, i, arr) =>
-      arr.findIndex(x => x.tag.en === item.tag.en && x.block.id === item.block.id) === i
-    );
-
-  // Group results by block
-  const grouped = results.reduce((acc, item) => {
-    const key = item.block.id;
-    if (!acc[key]) acc[key] = { block: item.block, items: [] };
-    acc[key].items.push(item);
-    return acc;
-  }, {});
-
-  const scrollToBlock = (blockId) => {
-    document.getElementById(`block-${blockId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  };
-
+  const results = search(blocks, query);
+  const grouped = new Map();
+  for (const { block, tag } of results) {
+    if (!grouped.has(block)) grouped.set(block, []);
+    grouped.get(block).push(tag);
+  }
+  const ja = lang === 'ja';
+  const label = ja ? 'タグ検索' : 'Search tags';
   return (
-    <div className="fixed inset-0 z-[300] flex items-start justify-center pt-[5rem] px-4 bg-black/80 backdrop-blur-sm"
-      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div className="bg-surface border border-line rounded-xl shadow-[0_8px_40px_rgba(0,0,0,0.6)] w-full max-w-[35rem] flex flex-col max-h-[70vh]">
-
-        {/* Search input */}
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-line flex-shrink-0">
-          <span className="text-muted text-sm">🔍</span>
-          <input
-            ref={inputRef}
-            value={query}
+    <Dialog label={label} onClose={onClose} className="loom-search">
+      <section className="w-full max-w-[35rem] flex flex-col min-h-0 rounded-xl bg-surface shadow-2xl border border-line">
+        <div className="flex items-center gap-2 p-3 border-b border-line">
+          <span aria-hidden="true">🔍</span>
+          <input data-initial-focus value={query} aria-label={label}
             onChange={e => setQuery(e.target.value)}
-            placeholder={lang === 'ja' ? 'タグを検索（全ブロック横断）' : 'Search tags across all blocks'}
-            className="flex-1 bg-transparent border-none outline-none text-[0.8125rem] font-mono text-fg placeholder:text-dim"
-          />
-          {query && (
-            <button onClick={() => setQuery('')} className="text-muted text-[0.6875rem] cursor-pointer bg-transparent border-none px-1">✕</button>
-          )}
-          <button onClick={onClose} className="text-muted text-[0.6875rem] cursor-pointer bg-transparent border-none px-1 ml-1">Esc</button>
+            placeholder={ja ? 'タグを検索（全ブロック横断）' : 'Search tags across blocks'}
+            className="flex-1 min-w-0 text-base bg-transparent text-fg rounded px-1" />
+          {query && <button onClick={() => setQuery('')} aria-label={ja ? '検索語を消す' : 'Clear search'}
+            className="p-2 text-sm text-muted">✕</button>}
+          <button onClick={onClose} className="px-3 py-2 text-xs text-accent font-bold bg-tint-accent rounded-lg">
+            {ja ? '閉じる' : 'Close'}
+          </button>
         </div>
-
-        {/* Results */}
-        <div className="overflow-y-auto flex-1 p-3">
-          {query.trim().length < 1 ? (
-            <div className="text-center text-muted text-[0.6875rem] font-mono py-8">
-              {lang === 'ja' ? '1文字以上入力してください' : 'Type to search'}
-            </div>
+        <div className="overflow-y-auto p-4 space-y-4" key={query}>
+          {!query.trim() ? (
+            <>
+              <p className="text-sm text-muted">{ja ? '日本語・英語で検索できます。' : 'Search in English or Japanese.'}</p>
+              <div className="flex flex-wrap gap-2">
+                {(ja ? ['青髪', '笑顔', '青空'] : ['blue hair', 'smile', 'sky']).map(q => (
+                  <button key={q} className="rounded-md bg-surfalt border border-line px-3 py-2 text-sm" onClick={() => setQuery(q)}>{q}</button>
+                ))}
+              </div>
+            </>
           ) : results.length === 0 ? (
-            <div className="text-center text-muted text-[0.6875rem] font-mono py-8">
-              {lang === 'ja' ? '見つかりません' : 'No results'}
-            </div>
-          ) : (
-            Object.values(grouped).map(({ block, items }) => (
-              <div key={block.id} className="mb-4">
-                <button
-                  onClick={() => scrollToBlock(block.id)}
-                  className="flex items-center gap-1.5 mb-1.5 text-[0.625rem] font-mono font-bold cursor-pointer bg-transparent border-none p-0 hover:opacity-80 transition-opacity"
-                  style={{ color: block.color }}
-                >
-                  <span>{block.icon}</span>
-                  <span>{lang === 'ja' ? block.name : block.nameEn}</span>
-                  <span className="font-normal text-muted">({items.length})</span>
-                  <span className="text-[0.5625rem] text-dim">↗</span>
+            <p role="status" className="text-sm text-muted">{ja ? '該当するタグがありません。短い言葉や英語で試してください。' : 'No tags found. Try a shorter term or a different language.'}</p>
+          ) : Array.from(grouped, ([block, tags]) => {
+            const visible = visibleBlocks.some(b => b.id === block.id);
+            return (
+              <div key={block.id}>
+                <button onClick={() => onJump(block)} className="flex flex-wrap items-center gap-2 mb-2 text-sm font-bold text-fg text-left">
+                  {block.icon} {ja ? block.name : block.nameEn}
+                  <span className="text-accent text-xs">{visible ? (ja ? '開く' : 'Open') : (ja ? '再表示して開く' : 'Show and open')} →</span>
                 </button>
-                <div className="flex flex-wrap gap-1 pl-[1.125rem]">
-                  {items.map(({ tag }) => {
-                    const isActive = hasTag(block.text, tag.en);
-                    const label = lang === 'ja' ? tag.ja : tag.en;
+                {block.locked && <p className="text-xs text-muted mb-2">{ja ? '🔒 ブロックでロックを解除すると変更できます。' : '🔒 Unlock this block to change tags.'}</p>}
+                <div className="flex flex-wrap gap-1.5">
+                  {tags.map(tag => {
+                    const active = hasTag(block.text, tag.en);
                     return (
-                      <button
-                        key={tag.en + (tag.isCustom ? '__c' : '')}
-                        onClick={() => { onToggleTag(block.id, tag.en); scrollToBlock(block.id); }}
-                        title={isActive
-                          ? (lang === 'ja' ? `クリックで削除 / ${tag.en}` : `Click to remove / ${tag.ja}`)
-                          : (lang === 'ja' ? tag.en : tag.ja)}
-                        className="rounded-[0.3125rem] px-2 py-[0.1875rem] text-[0.6875rem] font-mono cursor-pointer transition-all duration-100 border"
-                        style={{
-                          background: isActive ? block.color + '22' : 'rgb(var(--surface-alt))',
-                          borderColor: isActive ? block.color + '90' : (tag.isCustom ? block.color + '50' : 'rgb(var(--border))'),
-                          color: isActive ? block.color : 'rgb(var(--text) / 0.8)',
-                          fontWeight: isActive ? 700 : 400,
-                        }}
-                      >
-                        {isActive ? '✓ ' : ''}{label}{tag.isCustom && <span className="opacity-40 ml-0.5 text-[0.5rem]">✏</span>}
+                      <button key={tag.en} onClick={() => onToggleTag(block.id, tag.en)}
+                        title={ja ? tag.en : tag.ja} aria-pressed={active} disabled={block.locked}
+                        className="rounded-md px-3 py-2 text-sm border bg-surfalt text-fg border-line aria-pressed:bg-tint-accent aria-pressed:text-accent aria-pressed:border-accent aria-pressed:font-bold disabled:cursor-not-allowed break-all">
+                        {active && '✓ '}{ja ? tag.ja : tag.en}{tag.isCustom && ' ✎'}
                       </button>
                     );
                   })}
                 </div>
               </div>
-            ))
-          )}
+            );
+          })}
         </div>
-
         {results.length > 0 && (
-          <div className="flex-shrink-0 px-4 py-2 border-t border-line text-[0.625rem] font-mono text-muted">
-            {lang === 'ja' ? `${results.length}件` : `${results.length} tags`}
-            {lang === 'ja' ? '・クリックでON/OFF・ブロック名をクリックでスクロール' : ' · click to toggle · click block name to scroll'}
+          <div role="status" className="px-4 py-3 text-xs text-muted border-t border-line">
+            {ja ? `${results.length}件 · タグを押すと追加、もう一度押すと解除` : `${results.length} tags · Press to add, press again to remove`}
           </div>
         )}
-      </div>
-    </div>
+      </section>
+    </Dialog>
   );
 }

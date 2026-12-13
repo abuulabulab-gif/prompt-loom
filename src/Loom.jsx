@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 
 import { DndContext, closestCenter, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
 import CharVersions from "./components/CharVersions.jsx";
@@ -145,6 +145,19 @@ const applyBlockSnapshot = (blocks, texts, enabled) => blocks.map(b => {
   return { ...b, ...(t !== undefined ? { text: t } : {}), ...(en !== undefined ? { enabled: en } : {}) };
 });
 
+// Map<tagLower, 'error'|'warn'> — 'error' wins if a tag appears in both levels
+function getConflictTagMap(conflicts) {
+  const m = new Map();
+  for (const c of conflicts) {
+    const lvl = c.level ?? 'error';
+    for (const t of c.tags) {
+      const key = t.toLowerCase();
+      if (!m.has(key) || lvl === 'error') m.set(key, lvl);
+    }
+  }
+  return m;
+}
+
 export default function Loom() {
   const [characters, setCharactersRaw] = useState([makeCharacter('キャラ 1', CHAR_COLORS[0], CHAR_EMOJIS[0])]);
   // ★同期の時計（2026-08-06全体見直しで根治）：中身が変わったキャラだけ lastModified を自動で進める。
@@ -164,16 +177,13 @@ export default function Loom() {
     });
   }, []);
   const [activeCharId, setActiveCharId] = useState(() => characters[0]?.id);
-  const [charPanelOpen, setCharPanelOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 600 : true
-  );
+  const [charPanelOpen, setCharPanelOpen] = useState(false);
   const [lang, setLang] = useState('ja');
   const [activeTool, setActiveTool] = useState('general');
   const [toolSuffixes, setToolSuffixes] = useState(Object.fromEntries(TOOLS.map(t => [t.id, t.suffix])));
   const [editingSuffix, setEditingSuffix] = useState(false);
   const [outputTab, setOutputTab] = useState('positive');
-  const [outputEditMode, setOutputEditMode] = useState(false);
-  const [outputEditText, setOutputEditText] = useState('');
+  const [copyDraft, setCopyDraft] = useState(null);
   const [copied, setCopied] = useState(false);
   /* ★HINOKO（このPCで動くAI制作工房）連携。
      繋がっている時だけボタンが出る＝公開版（prompt-loom.com）には現れない。
@@ -256,7 +266,7 @@ export default function Loom() {
   const isWide = vw >= 900;
   const isMobile = vw < 600;
   const effLayout = isWide ? layout : '1col';
-  const contentMax = isWide ? '58.33rem' : '31.67rem';
+  const contentMax = '58.33rem';
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -277,7 +287,6 @@ export default function Loom() {
   const [analyzeOpen, setAnalyzeOpen] = useState(false);
   const [analyzeText, setAnalyzeText] = useState('');
   const [dataMenuOpen, setDataMenuOpen] = useState(false);
-  const [toolPickerOpen, setToolPickerOpen] = useState(false);
   const [naturalLang, setNaturalLang] = useState('ja');
   const [apiConfig, setApiConfig] = useState({ provider: 'openai', apiKey: '' });
   const [aiResult, setAiResult] = useState('');
@@ -331,7 +340,8 @@ export default function Loom() {
               ...c,
               blocks: mergeCharacterBlocks(c.blocks),
             }));
-            setCharactersRaw(migrated); setActiveCharId(migrated[0].id);
+            const selected = migrated.find(c => c.id === d.activeCharId) ?? migrated.find(c => !c.archived) ?? migrated[0];
+            setCharactersRaw(migrated); setActiveCharId(selected.id);
             // load thumbnails
             const tmap = {};
             for (const c of d.characters) {
@@ -391,10 +401,10 @@ export default function Loom() {
   // 確定した画面の状態を保存する。途中で中断されたrenderの値を閉じ際に書かない。
   const persistRef = useRef(null);
   const persist = useCallback(() => saveState({
-    characters: characters.map(slimCharForSave),
+    activeCharId, characters: characters.map(slimCharForSave),
     history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight,
     orderUpdatedAt, settingsUpdatedAt, deletedChars,
-  }), [characters, history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight, orderUpdatedAt, settingsUpdatedAt, deletedChars]);
+  }), [activeCharId, characters, history, lang, activeTool, toolSuffixes, theme, viewMode, outputHeight, orderUpdatedAt, settingsUpdatedAt, deletedChars]);
   useLayoutEffect(() => {
     persistRef.current = persist;
   }, [persist]);
@@ -1023,7 +1033,14 @@ export default function Loom() {
   }, [outputTab]); // eslint-disable-line react-hooks/exhaustive-deps
   const displayNaturalText = aiResult || naturalText;
   const currentText = outputTab === 'positive' ? finalPosText : outputTab === 'natural' ? displayNaturalText : negText;
-  const textToCopy = outputEditMode ? outputEditText : currentText;
+  // コピー直前の手直しは、そのキャラ・形式・出力内容だけに使う。
+  const outputEditMode = copyDraft?.charId === activeCharId && copyDraft?.tool === activeTool &&
+    copyDraft?.tab === outputTab && copyDraft?.source === currentText;
+  const textToCopy = outputEditMode ? copyDraft.text : currentText;
+  const toggleOutputEdit = () => {
+    setCopyDraft(outputEditMode ? null : { charId: activeCharId, tool: activeTool, tab: outputTab, source: currentText, text: currentText });
+    setOutputExpanded(true);
+  };
   const goodColor = theme === 'dark' ? '#4fffb0' : '#059655';
   const warnColor = theme === 'dark' ? '#fbbf24' : '#b45309';
   const dangerColor = theme === 'dark' ? '#f87171' : '#dc2626';
@@ -1035,18 +1052,7 @@ export default function Loom() {
   const blockTextColor = (b) => theme === 'light' ? (b.colorLight ?? b.color) : b.color;
   const tokenColor = textToCopy.length > LIMIT_LEN ? dangerColor : textToCopy.length > WARN_LEN ? warnColor : goodColor;
   const conflicts = detectConflicts(posText);
-  // Map<tagLower, 'error'|'warn'> — 'error' wins if a tag appears in both levels
-  const conflictTagMap = useMemo(() => {
-    const m = new Map();
-    for (const c of conflicts) {
-      const lvl = c.level ?? 'error';
-      for (const t of c.tags) {
-        const key = t.toLowerCase();
-        if (!m.has(key) || lvl === 'error') m.set(key, lvl);
-      }
-    }
-    return m;
-  }, [conflicts]);
+  const conflictTagMap = getConflictTagMap(conflicts);
 
   // ── History ──
   const makeHistoryEntry = (isSnapshot = false) => {
@@ -1068,147 +1074,6 @@ export default function Loom() {
     colorToast,
     applyColorTag, applyFeatureTag, applyMaterialTag, applyMakerTagPairs, openColorPicker,
   } = useColorPicker({ activeCharId, blocks, setCharacters, pushHistory, makeHistoryEntry, lang });
-
-  // ── Keyboard shortcuts ──
-  useEffect(() => {
-    const onKey = (e) => {
-      const inInput = ['INPUT', 'TEXTAREA'].includes(e.target.tagName) || e.target.isContentEditable;
-
-      // Ctrl/Cmd + K → command palette
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
-        e.preventDefault();
-        setPaletteOpen(p => !p);
-        return;
-      }
-
-      // Ctrl/Cmd + Enter → copy
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        e.preventDefault();
-        if (textToCopy) {
-          navigator.clipboard.writeText(textToCopy).then(() => {
-            setCopied(true); setTimeout(() => setCopied(false), 2200);
-            pushHistory(makeHistoryEntry(false));
-          });
-        }
-        return;
-      }
-
-      // Ctrl/Cmd + F → global tag search
-      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
-        e.preventDefault();
-        setGlobalSearchOpen(p => !p);
-        return;
-      }
-
-      // Escape → close top modal (or exit focus mode)
-      if (e.key === 'Escape') {
-        if (paletteOpen)      { setPaletteOpen(false);      return; }
-        if (blockStatusOpen)  { setBlockStatusOpen(false);  return; }
-        if (globalSearchOpen) { setGlobalSearchOpen(false); return; }
-        if (charListOpen)     { setCharListOpen(false);     return; }
-        if (libraryOpen)      { setLibraryOpen(false);      return; }
-        if (supportOpen)      { setSupportOpen(false);      return; }
-        if (settingsOpen)     { setSettingsOpen(false);     return; }
-        if (historyOpen)      { setHistoryOpen(false);      return; }
-        if (templateOpen)     { setTemplateOpen(false);     return; }
-        if (colorPickerOpen)   { setColorPickerOpen(false);   return; }
-        if (featureMakerOpen)    { setFeatureMakerOpen(false);    return; }
-        if (materialMakerOpen)   { setMaterialMakerOpen(false);   return; }
-        if (cutoutMakerOpen)     { setCutoutMakerOpen(false);     return; }
-        if (asymMakerOpen)       { setAsymMakerOpen(false);       return; }
-        if (sceneOpen)        { setSceneOpen(false);        return; }
-        if (analyzeOpen)      { setAnalyzeOpen(false); setAnalyzeText(''); return; }
-        if (quickOpen)        { setQuickOpen(false);        return; }
-        if (dataMenuOpen)     { setDataMenuOpen(false);     return; }
-        if (focusBlockId)     { setFocusBlockId(null);      return; }
-        return;
-      }
-
-      // ? → open settings (not in input)
-      if (!inInput && e.key === '?') {
-        setSettingsOpen(s => !s);
-        return;
-      }
-
-      // Single-key shortcuts — skip when typing
-      if (inInput) return;
-
-      // H → history, T → template, G → global search, A → analyze
-      if (e.key === 'h' || e.key === 'H') { setHistoryOpen(p => !p);      return; }
-      if (e.key === 't' || e.key === 'T') { setTemplateOpen(p => !p);     return; }
-      if (e.key === 'g' || e.key === 'G') { setGlobalSearchOpen(p => !p); return; }
-      if (e.key === 'a' || e.key === 'A') {
-        setAnalyzeOpen(p => { if (p) setAnalyzeText(''); return !p; });
-        return;
-      }
-
-      // [ ] → fold / expand all
-      if (e.key === '[') {
-        setCharacters(prev => prev.map(c => c.id === activeCharId
-          ? { ...c, blocks: c.blocks.map(b => ({ ...b, collapsed: true })) } : c));
-        return;
-      }
-      if (e.key === ']') {
-        setCharacters(prev => prev.map(c => c.id === activeCharId
-          ? { ...c, blocks: c.blocks.map(b => ({ ...b, collapsed: false })) } : c));
-        return;
-      }
-
-      // P / N → switch output tab
-      if (e.key === 'p' || e.key === 'P') { setOutputTab('positive'); return; }
-      if (e.key === 'n' || e.key === 'N') { setOutputTab('negative'); return; }
-
-      // 1–6 → switch AI tool
-      const num = parseInt(e.key, 10);
-      if (num >= 1 && num <= TOOLS.length) {
-        setActiveTool(TOOLS[num - 1].id);
-        setEditingSuffix(false);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paletteOpen, globalSearchOpen, libraryOpen, analyzeOpen, historyOpen, templateOpen, colorPickerOpen, featureMakerOpen, materialMakerOpen, cutoutMakerOpen, sceneOpen, settingsOpen, blockStatusOpen, focusBlockId,
-      activeCharId, currentText, posText, negText, activeChar]);
-
-  // DALL-E selected → auto-switch to natural language tab; leaving DALL-E → back to positive
-  const prevToolRef = useRef(activeTool);
-  useEffect(() => {
-    const prev = prevToolRef.current;
-    prevToolRef.current = activeTool;
-    if (activeTool === 'dalle') {
-      setOutputTab('natural'); // eslint-disable-line react-hooks/set-state-in-effect
-    } else if (prev === 'dalle') {
-      setOutputTab('positive');
-    }
-  }, [activeTool]);
-
-  const startOutputDrag = useOutputDrag(outputHeight, setOutputHeight);
-
-  useEffect(() => {
-    const el = charBarRef.current;
-    if (!el) return;
-    const onWheel = e => {
-      if (e.deltaY === 0) return;
-      e.preventDefault();
-      el.scrollLeft += e.deltaY;
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, []);
-
-  // キャラ切り替え時にブロックリストを先頭に戻す
-  useEffect(() => {
-    if (!loaded) return;
-    window.scrollTo(0, 0);
-  }, [activeCharId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // キャラ切り替え時に charBar 内の対応タブをスクロールして見せる
-  const scrollCharBarToActive = (id) => {
-    setTimeout(() => {
-      charBarRef.current?.querySelector(`[data-charid="${id}"]`)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }, 50);
-  };
 
   const addToPromptLog = (entry) =>
     setCharacters(prev => prev.map(c => c.id === activeCharId ? { ...c, promptLog: [entry, ...(c.promptLog || [])].slice(0, 100) } : c));
@@ -1242,6 +1107,156 @@ export default function Loom() {
     });
   };
 
+  // ── Keyboard shortcuts ──
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.isComposing || e.defaultPrevented || e.target.closest?.('dialog[open]')) return;
+      const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable;
+
+      // Ctrl/Cmd + K → command palette
+      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+        e.preventDefault();
+        setPaletteOpen(p => !p);
+        return;
+      }
+
+      // Ctrl/Cmd + Enter → copy
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        handleCopy();
+        return;
+      }
+
+      // Ctrl/Cmd + F → global tag search
+      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+        e.preventDefault();
+        setGlobalSearchOpen(p => !p);
+        return;
+      }
+
+      // Escape → close top modal (or exit focus mode)
+      if (e.key === 'Escape') {
+        if (jumpOpen)         { setJumpOpen(false);         return; }
+        if (naturalToTagsOpen){ setNaturalToTagsOpen(false); return; }
+        if (thumbPreview)     { setThumbPreview(null);      return; }
+        if (paletteOpen)      { setPaletteOpen(false);      return; }
+        if (blockStatusOpen)  { setBlockStatusOpen(false);  return; }
+        if (globalSearchOpen) { setGlobalSearchOpen(false); return; }
+        if (charListOpen)     { setCharListOpen(false);     return; }
+        if (libraryOpen)      { setLibraryOpen(false);      return; }
+        if (supportOpen)      { setSupportOpen(false);      return; }
+        if (settingsOpen)     { setSettingsOpen(false);     return; }
+        if (historyOpen)      { setHistoryOpen(false);      return; }
+        if (templateOpen)     { setTemplateOpen(false);     return; }
+        if (colorPickerOpen)   { setColorPickerOpen(false);   return; }
+        if (featureMakerOpen)    { setFeatureMakerOpen(false);    return; }
+        if (materialMakerOpen)   { setMaterialMakerOpen(false);   return; }
+        if (cutoutMakerOpen)     { setCutoutMakerOpen(false);     return; }
+        if (asymMakerOpen)       { setAsymMakerOpen(false);       return; }
+        if (sceneOpen)        { setSceneOpen(false);        return; }
+        if (analyzeOpen)      { setAnalyzeOpen(false); setAnalyzeText(''); return; }
+        if (quickOpen)        { setQuickOpen(false);        return; }
+        if (dataMenuOpen)     { setDataMenuOpen(false);     return; }
+        if (focusBlockId)     { setFocusBlockId(null);      return; }
+        return;
+      }
+
+      // ? → open settings (not in input)
+      if (!inInput && e.key === '?') {
+        setSettingsOpen(s => !s);
+        return;
+      }
+
+      // Single-key shortcuts — skip when typing
+      if (inInput || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // H → history, T → template, G → global search, A → analyze
+      if (e.key === 'h' || e.key === 'H') { setHistoryOpen(p => !p);      return; }
+      if (e.key === 't' || e.key === 'T') { setTemplateOpen(p => !p);     return; }
+      if (e.key === 'g' || e.key === 'G') { setGlobalSearchOpen(p => !p); return; }
+      if (e.key === 'a' || e.key === 'A') {
+        setAnalyzeOpen(p => { if (p) setAnalyzeText(''); return !p; });
+        return;
+      }
+
+      // [ ] → fold / expand all
+      if (e.key === '[') {
+        setCharacters(prev => prev.map(c => c.id === activeCharId
+          ? { ...c, blocks: c.blocks.map(b => ({ ...b, collapsed: true })) } : c));
+        return;
+      }
+      if (e.key === ']') {
+        setCharacters(prev => prev.map(c => c.id === activeCharId
+          ? { ...c, blocks: c.blocks.map(b => ({ ...b, collapsed: false })) } : c));
+        return;
+      }
+
+      // P / N → switch output tab
+      if (e.key === 'p' || e.key === 'P') { setOutputTab('positive'); return; }
+      if (e.key === 'n' || e.key === 'N') { setOutputTab('negative'); return; }
+
+      // Number keys → switch output format
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= TOOLS.length) {
+        setActiveTool(TOOLS[num - 1].id);
+        setEditingSuffix(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paletteOpen, globalSearchOpen, libraryOpen, analyzeOpen, historyOpen, templateOpen, colorPickerOpen, featureMakerOpen, materialMakerOpen, cutoutMakerOpen, sceneOpen, settingsOpen, blockStatusOpen, focusBlockId,
+      activeCharId, currentText, textToCopy, outputTab, activeTool, posText, negText, activeChar, charListOpen, supportOpen,
+      asymMakerOpen, dataMenuOpen, quickOpen, jumpOpen, naturalToTagsOpen, thumbPreview]);
+
+  // DALL-E selected → auto-switch to natural language tab; leaving DALL-E → back to positive
+  const prevToolRef = useRef(activeTool);
+  useEffect(() => {
+    const prev = prevToolRef.current;
+    prevToolRef.current = activeTool;
+    if (activeTool === 'dalle') {
+      setOutputTab('natural'); // eslint-disable-line react-hooks/set-state-in-effect
+    } else if (prev === 'dalle') {
+      setOutputTab('positive');
+    }
+  }, [activeTool]);
+
+  const startOutputDrag = useOutputDrag(outputHeight, setOutputHeight);
+
+  useEffect(() => {
+    const el = charBarRef.current;
+    if (!el) return;
+    const onWheel = e => {
+      if (e.deltaY === 0 || el.scrollWidth <= el.clientWidth) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // キャラ切り替え時にブロックリストを先頭に戻す
+  useEffect(() => {
+    if (!loaded) return;
+    window.scrollTo(0, 0);
+    const bar = charBarRef.current;
+    const selected = bar?.querySelector('[aria-current="true"]');
+    if (bar && selected) {
+      const item = selected.getBoundingClientRect();
+      const area = bar.getBoundingClientRect();
+      if (item.right > area.right || item.left < area.left) {
+        bar.scrollLeft += item.left - area.left - (area.width - item.width) / 2;
+      }
+    }
+  }, [activeCharId, loaded]);
+
+  // キャラ切り替え時に charBar 内の対応タブをスクロールして見せる
+  const scrollCharBarToActive = (id) => {
+    setTimeout(() => {
+      charBarRef.current?.querySelector(`[data-charid="${id}"]`)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }, 50);
+  };
+
   const handleSnapshot = () => {
     const e = makeHistoryEntry(true);
     if (!e) return;
@@ -1258,8 +1273,7 @@ export default function Loom() {
     setCharacters(prev => prev.map(c =>
       c.id === activeCharId ? { ...c, blocks: c.blocks.map(b => ({ ...b, text: '' })) } : c
     ));
-    setOutputEditMode(false);
-    setOutputEditText('');
+    setCopyDraft(null);
     setAiResult('');
   };
 
@@ -1267,6 +1281,8 @@ export default function Loom() {
     // Rebuild full block objects (with cats) from slim history snapshot
     setCharacters(prev => prev.map(c => c.id === activeCharId ? { ...c, blocks: mergeCharacterBlocks(entry.blocks) } : c));
     setHistoryOpen(false);
+    setCopyDraft(null);
+    setMainTab('editor');
   };
 
   // ── Export/Import (1 character) ──
@@ -1326,7 +1342,7 @@ export default function Loom() {
   // ── Global tag toggle (for GlobalTagSearch) ──
   const handleGlobalTagToggle = (blockId, tagEn) => {
     const block = blocks.find(b => b.id === blockId);
-    if (!block) return;
+    if (!block || block.locked) return;
     handleBlockUpdate(blockId, { text: toggleTag(block.text, tagEn, block.strength || '1.0'), enabled: true });
   };
 
@@ -1346,6 +1362,22 @@ export default function Loom() {
     ? blocks.filter(b => (SIMPLE_BLOCK_IDS.includes(b.id) || b.isCustomBlock) && !hiddenBlockIds.has(b.id))
            .map(b => ({ ...b, collapsed: false }))
     : blocks.filter(b => !hiddenBlockIds.has(b.id));
+
+  // 検索・コマンド・スマホの一覧から、同じ手順で編集位置に戻る。
+  const jumpToBlock = block => {
+    setGlobalSearchOpen(false);
+    setJumpOpen(false);
+    setMainTab('editor');
+    setFocusBlockId(null);
+    if (hiddenBlockIds.has(block.id)) toggleHideBlock(block.id);
+    if (simpleMode && !SIMPLE_BLOCK_IDS.includes(block.id) && !block.isCustomBlock) setViewMode('normal');
+    if (block.collapsed) updateBlock(block.id, { collapsed: false });
+    requestAnimationFrame(() => {
+      const target = document.getElementById(`block-${block.id}`);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'start' });
+    });
+  };
 
   // ── Balance meter ──
   const balanceBlocks = blocks.filter(b => b.enabled !== false && b.id !== 'negative' && b.text?.trim());
@@ -1397,10 +1429,29 @@ export default function Loom() {
     setVarSource('original');
   };
 
+  // 出力欄を畳んでも全形式を選べるよう、端末の選択リストを使う。
+  const toolPicker = (
+    <label className="relative flex items-center min-w-0 rounded-md bg-tint-accent border border-accent/40 text-accent text-xs font-bold px-2 py-1.5 gap-1 focus-within:ring-2 focus-within:ring-accent"
+      title={lang === 'ja' ? tool.note : tool.noteEn}>
+      <span className="truncate">{tool.icon} {lang === 'ja' ? tool.name : tool.nameEn}</span>
+      {!isMobile && tool.stripWeights && <span className="text-warn whitespace-nowrap">w-off</span>}
+      <span aria-hidden="true">▾</span>
+      <select value={activeTool} aria-label={lang === 'ja' ? '出力形式' : 'Output format'}
+        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+        onChange={e => { setActiveTool(e.target.value); setEditingSuffix(false); }}>
+        {TOOLS.map(t => (
+          <option key={t.id} value={t.id}>
+            {t.icon} {lang === 'ja' ? t.name : t.nameEn} — {lang === 'ja' ? t.note : t.noteEn}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   // ── Command Palette commands ──
   const paletteCommands = [
     // Actions
-    { id: 'copy', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '📋', label: 'Copy prompt', labelJa: 'プロンプトをコピー', shortcut: 'Ctrl+Enter', action: () => { if (currentText) { navigator.clipboard.writeText(currentText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2200); pushHistory(makeHistoryEntry(false)); }); } } },
+    { id: 'copy', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '📋', label: 'Copy prompt', labelJa: 'プロンプトをコピー', shortcut: 'Ctrl+Enter', action: handleCopy },
     { id: 'snapshot', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '📸', label: 'Snapshot', labelJa: 'スナップショット保存', action: handleSnapshot },
     { id: 'fold', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '⊟', label: 'Fold all blocks', labelJa: '全ブロックを折りたたむ', shortcut: '[', action: () => setCharacters(prev => prev.map(c => c.id === activeCharId ? { ...c, blocks: c.blocks.map(b => ({ ...b, collapsed: true })) } : c)) },
     { id: 'expand', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '⊞', label: 'Expand all blocks', labelJa: '全ブロックを展開', shortcut: ']', action: () => setCharacters(prev => prev.map(c => c.id === activeCharId ? { ...c, blocks: c.blocks.map(b => ({ ...b, collapsed: false })) } : c)) },
@@ -1442,7 +1493,7 @@ export default function Loom() {
       return { id: `char-${c.id}`, group: lang === 'ja' ? 'キャラクター' : 'Characters', icon: c.emoji, label: c.name, labelJa: c.name, description: isActive ? (lang === 'ja' ? '▶ 選択中' : '▶ Active') : `${activeCount} active blocks`, action: () => { setActiveCharId(c.id); setCharPanelOpen(true); } };
     }),
     // Blocks
-    ...blocks.map(b => ({ id: `block-${b.id}`, group: lang === 'ja' ? 'ブロック' : 'Blocks', icon: b.icon, label: lang === 'ja' ? b.name : b.nameEn, labelJa: b.name, description: b.text ? b.text.slice(0, 50) : (lang === 'ja' ? '空' : 'empty'), action: () => { setFocusBlockId(null); setTimeout(() => { document.getElementById(`block-${b.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (b.collapsed) updateBlock(b.id, { collapsed: false }); }, 80); } })),
+    ...blocks.map(b => ({ id: `block-${b.id}`, group: lang === 'ja' ? 'ブロック' : 'Blocks', icon: b.icon, label: lang === 'ja' ? b.name : b.nameEn, labelJa: b.name, description: b.text ? b.text.slice(0, 50) : (lang === 'ja' ? '空' : 'empty'), action: () => jumpToBlock(b) })),
   ];
 
   // 衣装・構図のプリセット行。狭い画面と広い画面で**外側の余白だけ**違う。
@@ -1474,13 +1525,13 @@ export default function Loom() {
   );
 
   return (
-    <div className="bg-bg text-fg min-h-screen font-sans" style={{ paddingBottom: outputExpanded ? outputHeight : 80 }}>
+    <div className="bg-bg text-fg min-h-screen font-sans" style={{ paddingBottom: mainTab === 'note' ? 16 : outputExpanded ? outputHeight : 96 }}>
 
       {/* ── HEADER ── */}
       <div className="bg-surface border-b border-line sticky top-0 z-50">
-        <div className="max-w-[58.33rem] mx-auto px-3.5 py-[0.5625rem] flex items-center gap-[0.4375rem] flex-wrap">
+        <div className="loom-header max-w-[58.33rem] mx-auto px-3.5 py-2 flex items-center gap-1.5 flex-wrap">
         <div className="flex items-center gap-2">
-          <div
+          <button
             ref={gridIconRef}
             onClick={() => {
               if (isMobile) { setJumpOpen(p => !p); return; }
@@ -1491,7 +1542,8 @@ export default function Loom() {
               }
               setBlockStatusOpen(p => !p);
             }}
-            title={lang === 'ja' ? 'キャラクター一覧' : 'Characters'}
+            aria-expanded={isMobile ? jumpOpen : blockStatusOpen}
+            title={isMobile ? (lang === 'ja' ? 'ブロック一覧' : 'Blocks') : (lang === 'ja' ? 'キャラクター一覧' : 'Characters')}
             className="w-[1.875rem] h-[1.875rem] rounded-lg flex items-center justify-center flex-shrink-0 bg-[linear-gradient(135deg,#5a7fff,#b06fff)] cursor-pointer active:opacity-70 select-none"
           >
             <svg width="15" height="15" viewBox="0 0 15 15" fill="white">
@@ -1499,10 +1551,10 @@ export default function Loom() {
               <circle cx="2.5" cy="7.5" r="1.5"/><circle cx="7.5" cy="7.5" r="1.5"/><circle cx="12.5" cy="7.5" r="1.5"/>
               <circle cx="2.5" cy="12.5" r="1.5"/><circle cx="7.5" cy="12.5" r="1.5"/><circle cx="12.5" cy="12.5" r="1.5"/>
             </svg>
-          </div>
-          <div onClick={() => window.location.reload()} title={lang === 'ja' ? 'ページを再読み込み' : 'Reload page'} className="cursor-pointer select-none">
+          </button>
+          <div className="cursor-pointer select-none" onClick={() => window.location.reload()} title={lang === 'ja' ? 'ページを再読み込み' : 'Reload page'}>
             <div className="text-xl font-black tracking-[0.22em] leading-none" style={{ fontFamily: "'Century Gothic', 'AppleGothic', 'Gill Sans', sans-serif" }}>LOOM</div>
-            <div className="text-[0.5625rem] text-muted tracking-[0.08em]">The Prompt Weaving Studio</div>
+            <div className="loom-subtitle text-[0.5625rem] text-muted tracking-[0.08em]">The Prompt Weaving Studio</div>
           </div>
         </div>
         <div className="flex-1" />
@@ -1512,7 +1564,7 @@ export default function Loom() {
           title={lang === 'ja' ? '開発を支援する（Buy Me a Coffee）' : 'Support development'}
           className="bg-[#fbbf2412] border border-[#fbbf2440] rounded-md px-[0.5625rem] py-1 text-warn text-[0.6875rem] font-mono flex-shrink-0 cursor-pointer">☕</button>
         {/* ✦ ツール dropdown: Template / Color / Scene / +Custom(Expert) / Reset order */}
-        <div ref={quickMenuRef} className="relative flex-shrink-0">
+        <div ref={quickMenuRef} className="loom-tools relative flex-shrink-0">
           <button onClick={() => {
             if (!quickOpen && quickMenuRef.current) {
               const r = quickMenuRef.current.getBoundingClientRect();
@@ -1524,7 +1576,7 @@ export default function Loom() {
             title={lang === 'ja' ? 'テンプレート・カラー・キャラ共演' : 'Template / Color / Collab'}
             className="flex items-center gap-1 rounded-md px-[0.5625rem] py-1 cursor-pointer text-[0.625rem] font-mono font-bold transition-colors duration-[120ms] whitespace-nowrap border text-accent"
             style={{ background: quickOpen ? 'rgb(var(--c-blue) / 0.19)' : 'rgb(var(--c-blue) / 0.08)', borderColor: quickOpen ? 'rgb(var(--c-blue) / 0.5)' : 'rgb(var(--c-blue) / 0.31)' }}>
-            ✦{!isMobile && ` ${lang === 'ja' ? 'ツール' : 'Tools'}`} <span className="text-[0.5rem] opacity-80">▾</span>
+            <span className="loom-tools-icon">✦</span> {lang === 'ja' ? 'ツール' : 'Tools'} <span className="text-[0.5rem] opacity-80">▾</span>
           </button>
           {quickOpen && (
             <>
@@ -1625,15 +1677,17 @@ export default function Loom() {
         {/* 🕐 履歴 */}
         <button onClick={() => setHistoryOpen(true)}
           title={lang === 'ja' ? 'プロンプト履歴 (H)' : 'Prompt history (H)'}
-          className={`bg-transparent rounded-md px-[0.5625rem] py-1 cursor-pointer text-[0.625rem] font-mono whitespace-nowrap flex-shrink-0 border ${history.length > 0 ? 'text-accent' : 'border-dim text-muted'}`}
+          className={`loom-history bg-transparent rounded-md px-[0.5625rem] py-1 cursor-pointer text-[0.625rem] font-mono whitespace-nowrap flex-shrink-0 border ${history.length > 0 ? 'text-accent' : 'border-dim text-muted'}`}
           style={history.length > 0 ? { borderColor: 'rgb(var(--c-blue) / 0.5)' } : undefined}>
-          🕐 {isMobile ? history.length : `${lang === 'ja' ? '履歴' : 'Hist.'}${history.length > 0 ? ` · ${history.length}` : ''}`}
+          <span className="loom-history-icon">🕐 </span>{lang === 'ja' ? '履歴' : 'History'}{!isMobile && history.length > 0 && ` · ${history.length}`}
         </button>
-        {/* 🔍 検索 / ⌘K (PC only) */}
-        {!isMobile && <button onClick={() => setGlobalSearchOpen(true)} title={lang === 'ja' ? 'タグ全体検索 (G / Ctrl+F)' : 'Global tag search (G / Ctrl+F)'} className="bg-transparent border border-dim rounded-md px-[0.5625rem] py-1 text-muted cursor-pointer text-[0.625rem] font-mono whitespace-nowrap">🔍 {lang === 'ja' ? '検索' : 'Search'}</button>}
-        {!isMobile && <button onClick={() => setPaletteOpen(true)} title={lang === 'ja' ? 'コマンドパレット (Ctrl+K)' : 'Command Palette (Ctrl+K)'} className="bg-transparent border border-dim rounded-md px-[0.5625rem] py-1 text-muted cursor-pointer text-[0.625rem] font-mono">⌘K</button>}
+        <button onClick={() => setGlobalSearchOpen(true)} title={lang === 'ja' ? 'タグ全体検索 (G / Ctrl+F)' : 'Global tag search (G / Ctrl+F)'}
+          className="loom-find bg-tint-accent border border-accent/40 rounded-md px-2 py-1.5 text-accent font-bold text-xs whitespace-nowrap">
+          🔍 {lang === 'ja' ? 'タグ検索' : 'Search tags'}
+        </button>
+        {!isMobile && <button onClick={() => setPaletteOpen(true)} title={lang === 'ja' ? 'コマンドパレット (Ctrl+K)' : 'Command Palette (Ctrl+K)'} className="bg-transparent border border-dim rounded-md px-[0.5625rem] py-1 text-muted cursor-pointer text-[0.625rem] font-mono">Ctrl+K</button>}
         {/* 💾 データ */}
-        <div ref={dataMenuRef} className="relative flex-shrink-0 flex items-center">
+        <div ref={dataMenuRef} className="loom-backup relative flex-shrink-0 flex items-center">
           <button onClick={() => {
             if (!dataMenuOpen && dataMenuRef.current) {
               const r = dataMenuRef.current.getBoundingClientRect();
@@ -1644,7 +1698,7 @@ export default function Loom() {
           }}
             title={lang === 'ja' ? 'キャラのバックアップ・復元' : 'Backup / Restore character'}
             className={`bg-transparent border rounded-md px-[0.5625rem] py-1 text-muted cursor-pointer text-[0.625rem] font-mono whitespace-nowrap ${dataMenuOpen ? 'border-accent/50 text-accent' : 'border-dim'}`}>
-            💾{!isMobile && ` ${lang === 'ja' ? 'バックアップ' : 'Backup'}`} ▾
+            <span className="loom-backup-icon">💾 </span>{lang === 'ja' ? 'バックアップ' : 'Backup'}<span className="loom-backup-icon"> ▾</span>
           </button>
           {dataMenuOpen && (
             <>
@@ -1676,7 +1730,8 @@ export default function Loom() {
           )}
         </div>
         {/* 🔐 Auth */}
-        <AuthButton
+        <div className="loom-account">
+          <AuthButton
           user={user}
           loading={user === undefined}
           onSignIn={handleSignIn}
@@ -1685,9 +1740,10 @@ export default function Loom() {
           lang={lang}
           onForcePull={handleForcePull}
         />
+        </div>
         {/* ⚙️ 設定 */}
         <button onClick={() => setSettingsOpen(true)} title={lang === 'ja' ? 'テーマ・言語・表示モード・ショートカット (?)' : 'Theme / Language / View mode / Shortcuts (?)'}
-          className="bg-transparent border border-dim rounded-md px-[0.5625rem] py-1 text-muted cursor-pointer text-[0.625rem] font-mono whitespace-nowrap">
+          className="loom-settings bg-transparent border border-dim rounded-md px-[0.5625rem] py-1 text-muted cursor-pointer text-[0.625rem] font-mono whitespace-nowrap">
           ⚙️{!isMobile && ` ${lang === 'ja' ? '設定' : 'Settings'}`}
         </button>
         <input ref={fileRef} type="file" accept=".json,.loom" onChange={handleImport} className="hidden" />
@@ -1697,7 +1753,8 @@ export default function Loom() {
 
       {/* ── CHARACTER BAR ── */}
       <div className="bg-surface border-b border-line">
-        <div ref={charBarRef} className="max-w-[58.33rem] mx-auto px-3.5 py-[0.4375rem] flex items-center gap-[0.3125rem] overflow-x-auto">
+        <div className="loom-characters max-w-[58.33rem] mx-auto px-3.5 py-1 flex items-center gap-2">
+        <div ref={charBarRef} className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto py-1">
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleCharDragEnd}>
           <SortableContext
             items={characters.filter(c => !c.archived || c.id === activeCharId).map(c => c.id)}
@@ -1712,7 +1769,7 @@ export default function Loom() {
                 lang={lang}
                 canDelete={characters.length > 1}
                 charColor={charColor}
-                onSelect={() => { setActiveCharId(c.id); setCharPanelOpen(true); setCompareCharId(null); }}
+                onSelect={() => { setActiveCharId(c.id); setCompareCharId(null); }}
                 onDuplicate={() => duplicateCharacter(c.id)}
                 onDelete={() => deleteCharacter(c.id)}
               />
@@ -1739,18 +1796,15 @@ export default function Loom() {
             {characters.filter(c => c.id !== activeCharId).map(c => <option key={c.id} value={c.id}>{c.emoji} {c.name}</option>)}
           </select>
         )}
-        {isMobile && <button onClick={() => setCharPanelOpen(p => !p)} className="bg-transparent border border-dim rounded-[0.3125rem] text-muted cursor-pointer text-[0.6875rem] px-[0.5625rem] py-1 flex-shrink-0 whitespace-nowrap">{charPanelOpen ? '▲' : '▼'} {lang === 'ja' ? '詳細' : 'Info'}</button>}
-        <div className="flex gap-[0.375rem] flex-shrink-0 ml-[0.375rem]">
-          <button onClick={() => setMainTab('editor')}
-            style={mainTab === 'editor' ? { background: activeChar?.color + '22', borderColor: activeChar?.color, color: charColor(activeChar?.color) } : undefined}
-            className={`rounded-[0.3125rem] px-[0.5625rem] py-1 text-[0.625rem] font-mono cursor-pointer transition-all duration-[120ms] ${mainTab === 'editor' ? 'border font-bold' : 'border border-dim text-muted'}`}>
-            🧩{isMobile ? '' : (' ' + (lang === 'ja' ? 'エディタ' : 'Editor'))}
+        </div>
+        <div className="flex gap-1.5 items-center shrink-0">
+        {isMobile && <button aria-expanded={charPanelOpen} onClick={() => setCharPanelOpen(p => !p)} className="bg-transparent border border-dim rounded-[0.3125rem] text-muted cursor-pointer text-[0.6875rem] px-[0.5625rem] py-1 flex-shrink-0 whitespace-nowrap">{charPanelOpen ? '▲' : '▼'} {lang === 'ja' ? '詳細' : 'Info'}</button>}
+        {['editor', 'note'].map(tab => (
+          <button key={tab} aria-pressed={mainTab === tab} onClick={() => setMainTab(tab)}
+            className="rounded-md px-2.5 py-1.5 text-xs text-muted border border-line aria-pressed:bg-tint-accent aria-pressed:border-accent aria-pressed:text-accent aria-pressed:font-bold">
+            {tab === 'editor' ? (lang === 'ja' ? '🧩 エディタ' : '🧩 Editor') : (lang === 'ja' ? '📖 キャラノート' : '📖 Note')}
           </button>
-          <button onClick={() => setMainTab('note')}
-            style={mainTab === 'note' ? { background: activeChar?.color + '22', borderColor: activeChar?.color, color: charColor(activeChar?.color) } : undefined}
-            className={`rounded-[0.3125rem] px-[0.5625rem] py-1 text-[0.625rem] font-mono cursor-pointer transition-all duration-[120ms] ${mainTab === 'note' ? 'border font-bold' : 'border border-dim text-muted'}`}>
-            📖{isMobile ? '' : (' ' + (lang === 'ja' ? 'キャラノート' : 'Note'))}
-          </button>
+        ))}
         </div>
         </div>
       </div>
@@ -1764,7 +1818,7 @@ export default function Loom() {
           <div style={{ maxWidth: contentMax }} className="mx-auto">
             <div className="flex flex-col gap-1.5 mb-[0.5625rem]">
               <div className="flex items-center gap-1.5">
-                <input value={activeChar.name} onChange={e => updateChar(activeChar.id, { name: e.target.value.slice(0, 20) })}
+                <input aria-label={lang === 'ja' ? 'キャラ名' : 'Character name'} value={activeChar.name} onChange={e => updateChar(activeChar.id, { name: e.target.value.slice(0, 20) })}
                   maxLength={20}
                   style={{ background: 'rgb(var(--bg))', border: `1px solid ${activeChar.color}60`, color: 'rgb(var(--text))' }}
                   className="rounded-[0.4375rem] text-[0.8125rem] font-bold px-2.5 py-[0.3125rem] outline-none flex-1 min-w-0" />
@@ -1786,7 +1840,7 @@ export default function Loom() {
               </div>
             </div>
             <div className="mb-[0.5625rem]">
-              <div className="flex items-center justify-between mb-[0.1875rem]">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 mb-[0.1875rem]">
                 <div className="text-muted text-[0.625rem] font-mono tracking-[0.07em]">📝 {lang === 'ja' ? 'キャラクターメモ（LoRA・設定・コツなど）' : 'Character Memo'}</div>
                 <div className="flex items-center gap-1">
                   <button onClick={() => setRandomMode(m => { const n = m === 'chardesign' ? 'illust' : 'chardesign'; localStorage.setItem('loom_randomMode', n); return n; })}
@@ -1830,7 +1884,7 @@ export default function Loom() {
                     <input value={l.name} onChange={e => updateLora(l.id, { name: e.target.value })}
                       placeholder={lang === 'ja' ? 'LoRA名' : 'LoRA name'}
                       style={{ border: `1px solid ${activeChar.color}40` }}
-                      className="flex-1 bg-bg rounded-[0.3125rem] text-[0.6875rem] px-[0.4375rem] py-[0.1875rem] outline-none font-mono text-fg" />
+                      className="flex-1 min-w-0 bg-bg rounded-[0.3125rem] text-[0.6875rem] px-[0.4375rem] py-[0.1875rem] outline-none font-mono text-fg" />
                     <input value={l.weight} onChange={e => updateLora(l.id, { weight: e.target.value })}
                       type="number" step="0.05" min="0.1" max="1.5"
                       style={{ border: `1px solid ${activeChar.color}40` }}
@@ -1876,11 +1930,33 @@ export default function Loom() {
         <div className="bg-panel border-b border-line py-[0.4375rem]">
           <div style={{ maxWidth: contentMax }} className="mx-auto px-3.5">
             {/* Compact 1-line strip */}
-            <div className="flex items-center gap-[0.5625rem]">
-              <input value={activeChar.name} onChange={e => updateChar(activeChar.id, { name: e.target.value.slice(0, 20) })}
+            <div className="flex flex-wrap items-center gap-[0.5625rem]">
+              <input aria-label={lang === 'ja' ? 'キャラ名' : 'Character name'} value={activeChar.name} onChange={e => updateChar(activeChar.id, { name: e.target.value.slice(0, 20) })}
                 maxLength={20}
                 style={{ background: 'rgb(var(--bg))', border: `1px solid ${activeChar.color}60`, color: 'rgb(var(--text))' }}
                 className="rounded-[0.4375rem] text-[0.8125rem] font-bold px-2.5 py-1 outline-none min-w-[5.625rem] max-w-[9.375rem]" />
+              <div className="flex-1" />
+              <button onClick={() => setRandomMode(m => { const n = m === 'chardesign' ? 'illust' : 'chardesign'; localStorage.setItem('loom_randomMode', n); return n; })}
+                title={randomMode === 'chardesign' ? (lang === 'ja' ? 'キャラ特化モード（クリックでイラストモードへ）' : 'Char.Focused mode (click for Illust)') : (lang === 'ja' ? 'イラストモード（クリックでキャラ特化モードへ）' : 'Illust mode (click for Char.Focused)')}
+                className="flex-shrink-0 border border-dashed rounded-[0.3125rem] px-[0.4375rem] py-[0.1875rem] cursor-pointer text-[0.625rem] font-mono bg-transparent"
+                style={{ borderColor: 'rgb(var(--c-purple) / 0.35)', color: 'rgb(var(--muted))' }}>
+                {randomMode === 'chardesign' ? '🧍' : '🖼️'}
+              </button>
+              <button onClick={() => generateRandomChar()} title={lang === 'ja' ? (randomMode === 'chardesign' ? 'キャラ特化モードでランダム生成' : 'イラストモードでランダム生成') : (randomMode === 'chardesign' ? 'Random (Char.Focused)' : 'Random (Illust)')}
+                className="flex-shrink-0 border border-dashed rounded-[0.3125rem] px-2 py-[0.1875rem] cursor-pointer text-[0.625rem] font-mono bg-transparent"
+                style={{ borderColor: 'rgb(var(--c-purple) / 0.5)', color: 'rgb(var(--c-purple))' }}>
+                🎲 {lang === 'ja' ? 'おまかせ' : 'Random'}
+              </button>
+              <button aria-expanded={charPanelOpen} onClick={() => setCharPanelOpen(p => !p)}
+                className="flex-shrink-0 border border-dim rounded-[0.3125rem] px-2 py-[0.1875rem] text-muted cursor-pointer text-[0.625rem] font-mono whitespace-nowrap">
+                {charPanelOpen ? `▲ ${lang === 'ja' ? '閉じる' : 'Close'}` : `⚙ ${lang === 'ja' ? 'キャラ詳細' : 'Details'}`}
+              </button>
+            </div>
+
+            {/* Detail section */}
+            {charPanelOpen && (
+              <div className="mt-2.5 pt-2.5 border-t border-line">
+                <div className="flex flex-wrap items-center gap-3 mb-3">
               <div className="flex gap-[0.1875rem] items-center flex-shrink-0">
                 {CHAR_COLORS.map(col => <div key={col} onClick={() => updateChar(activeChar.id, { color: col })}
                   style={{ background: col, border: `2px solid ${activeChar.color === col ? 'white' : 'rgba(0,0,0,0.18)'}` }}
@@ -1916,27 +1992,7 @@ export default function Loom() {
                 }}
                 className="flex-shrink-0 rounded-[0.25rem] outline-none py-[0.0625rem] font-mono"
               />
-              <div className="flex-1" />
-              <button onClick={() => setRandomMode(m => { const n = m === 'chardesign' ? 'illust' : 'chardesign'; localStorage.setItem('loom_randomMode', n); return n; })}
-                title={randomMode === 'chardesign' ? (lang === 'ja' ? 'キャラ特化モード（クリックでイラストモードへ）' : 'Char.Focused mode (click for Illust)') : (lang === 'ja' ? 'イラストモード（クリックでキャラ特化モードへ）' : 'Illust mode (click for Char.Focused)')}
-                className="flex-shrink-0 border border-dashed rounded-[0.3125rem] px-[0.4375rem] py-[0.1875rem] cursor-pointer text-[0.625rem] font-mono bg-transparent"
-                style={{ borderColor: 'rgb(var(--c-purple) / 0.35)', color: 'rgb(var(--muted))' }}>
-                {randomMode === 'chardesign' ? '🧍' : '🖼️'}
-              </button>
-              <button onClick={() => generateRandomChar()} title={lang === 'ja' ? (randomMode === 'chardesign' ? 'キャラ特化モードでランダム生成' : 'イラストモードでランダム生成') : (randomMode === 'chardesign' ? 'Random (Char.Focused)' : 'Random (Illust)')}
-                className="flex-shrink-0 border border-dashed rounded-[0.3125rem] px-2 py-[0.1875rem] cursor-pointer text-[0.625rem] font-mono bg-transparent"
-                style={{ borderColor: 'rgb(var(--c-purple) / 0.5)', color: 'rgb(var(--c-purple))' }}>
-                🎲 {lang === 'ja' ? 'おまかせ' : 'Random'}
-              </button>
-              <button onClick={() => setCharPanelOpen(p => !p)}
-                className="flex-shrink-0 border border-dim rounded-[0.3125rem] px-2 py-[0.1875rem] text-muted cursor-pointer text-[0.625rem] font-mono whitespace-nowrap">
-                {charPanelOpen ? `▲ ${lang === 'ja' ? '閉じる' : 'Close'}` : `⚙ ${lang === 'ja' ? '詳細' : 'Details'}`}
-              </button>
-            </div>
-
-            {/* Detail section */}
-            {charPanelOpen && (
-              <div className="mt-2.5 pt-2.5 border-t border-line">
+                </div>
                 {/* Memo */}
                 <div className="mb-[0.5625rem]">
                   <div className="text-muted text-[0.625rem] font-mono tracking-[0.07em] mb-[0.1875rem]">📝 {lang === 'ja' ? 'キャラクターメモ（LoRA・設定・コツなど）' : 'Character Memo'}</div>
@@ -2038,7 +2094,7 @@ export default function Loom() {
       {/* ── CHARACTER NOTE ── */}
       {mainTab === 'note' && activeChar && (
         <CharacterNote
-          char={activeChar}
+          char={{ ...activeChar, color: charColor(activeChar.color) }}
           lang={lang}
           activeTool={activeTool}
           posText={finalPosText}
@@ -2091,7 +2147,7 @@ export default function Loom() {
                   const tags = splitTags(row.promptTags);
                   if (tags.length === 0) return;
                   const target = visibleBlocks.find(b => b.id === row.targetBlock);
-                  if (!target) return;
+                  if (!target || target.locked) return;
                   let text = target.text;
                   for (const tag of tags) text = appendTag(text, tag, target.strength || '1.0');
                   handleBlockUpdate(target.id, { text });
@@ -2213,7 +2269,7 @@ export default function Loom() {
       )}
 
       {/* ── Mobile focus mode fullscreen overlay ── */}
-      {isMobile && focusBlockId && mainTab === 'editor' && (() => {
+      {!isWide && focusBlockId && mainTab === 'editor' && (() => {
         const mFocusBlock = visibleBlocks.find(b => b.id === focusBlockId);
         if (!mFocusBlock) return null;
         const mFocusIdx = visibleBlocks.findIndex(b => b.id === focusBlockId);
@@ -2322,10 +2378,7 @@ export default function Loom() {
                 return (
                   <button
                     key={b.id}
-                    onClick={() => {
-                      document.getElementById(`block-${b.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                      setJumpOpen(false);
-                    }}
+                    onClick={() => jumpToBlock(b)}
                     className="w-full flex items-center gap-2 px-3 py-2.5 text-left cursor-pointer bg-transparent border-b border-line last:border-b-0"
                     style={{ borderLeftWidth: '3px', borderLeftStyle: 'solid', borderLeftColor: b.enabled !== false ? blockTextColor(b) : 'rgb(var(--dim))' }}
                   >
@@ -2568,7 +2621,7 @@ export default function Loom() {
       {/* ── OUTPUT BAR ── */}
       {mainTab === 'note' ? null : /* output bar shown only in editor mode */
       <div
-        className="fixed bottom-0 left-0 right-0 z-[100] bg-surface border-t-2 border-output-border shadow-[0_-8px_32px_rgba(0,0,0,0.5)] flex flex-col"
+        className="loom-output fixed bottom-0 left-0 right-0 z-[100] bg-surface border-t-2 border-output-border flex flex-col"
         style={{ height: outputExpanded ? outputHeight : undefined }}
       >
         {/* Drag handle — visible only when expanded */}
@@ -2583,37 +2636,16 @@ export default function Loom() {
             <div className="w-10 h-[0.1875rem] rounded-full bg-dim group-hover:bg-muted transition-colors duration-150" />
           </div>
         )}
-        <div style={{ maxWidth: contentMax }} className="mx-auto px-3.5 pb-2 pt-1 flex flex-col flex-1 min-h-0 w-full overflow-hidden">
+        <div style={{ maxWidth: contentMax }} className="mx-auto px-3.5 pb-2 pt-1 flex flex-col flex-1 min-h-0 w-full overflow-y-auto">
 
           {/* ── Output controls: Tool + Tabs + Actions ── */}
           {isMobile ? (
             <>
               {/* Mobile Row 1: Tool picker + Tab buttons */}
-              <div className="flex-shrink-0 flex items-center gap-[0.3125rem] mb-[0.3125rem]">
-                <div className="relative flex-shrink-0">
-                  <button onClick={() => setToolPickerOpen(p => !p)} title={lang === 'ja' ? tool.note : tool.noteEn}
-                    className="flex items-center gap-1 rounded-md px-2 py-1 text-[0.6875rem] font-mono font-bold cursor-pointer whitespace-nowrap"
-                    style={{ background: 'rgb(var(--tint-accent))', border: '1px solid rgb(var(--c-blue) / 0.35)', color: 'rgb(var(--c-blue-s))' }}>
-                    {tool.icon} {lang === 'ja' ? tool.name : tool.nameEn}<span className="text-[0.5625rem] ml-0.5">▾</span>
-                  </button>
-                  {toolPickerOpen && (
-                    <>
-                      <div className="fixed inset-0 z-[149]" onClick={() => setToolPickerOpen(false)} />
-                      <div className="absolute left-0 top-full mt-1 z-[150] bg-surface border border-line rounded-[0.5625rem] shadow-xl py-1 min-w-[13.75rem]">
-                        {TOOLS.map(t => (
-                          <button key={t.id} onClick={() => { setActiveTool(t.id); setEditingSuffix(false); setToolPickerOpen(false); }}
-                            className="w-full text-left px-3 py-[0.4375rem] text-[0.6875rem] font-mono cursor-pointer hover:bg-surfalt flex items-center gap-2"
-                            style={{ color: activeTool === t.id ? 'rgb(var(--c-blue-s))' : 'rgb(var(--text) / 0.8)' }}>
-                            <span className="w-4 text-center text-[0.625rem]">{activeTool === t.id ? '✓' : ''}</span>
-                            <span className="flex-1">{t.icon} {t.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
+              <div className="flex-shrink-0 flex items-center gap-[0.3125rem] mb-[0.3125rem] flex-wrap">
+                {toolPicker}
                 {[{ id: 'positive', label: '✦ Pos', col: 'rgb(var(--c-blue))', bg: 'rgb(var(--c-blue) / 0.12)', bd: 'rgb(var(--c-blue) / 0.5)' }, { id: 'negative', label: '✕ Neg', col: 'rgb(var(--c-red))', bg: 'rgb(var(--c-red) / 0.12)', bd: 'rgb(var(--c-red) / 0.5)' }, { id: 'natural', label: lang === 'ja' ? '✎ 文' : '✎ Nat', col: 'rgb(var(--c-green))', bg: 'rgb(var(--c-green) / 0.12)', bd: 'rgb(var(--c-green) / 0.5)' }].map(tab => (
-                  <button key={tab.id} onClick={() => { setOutputTab(tab.id); setOutputEditMode(false); }}
+                  <button key={tab.id} aria-pressed={outputTab === tab.id} onClick={() => setOutputTab(tab.id)}
                     style={{ background: outputTab === tab.id ? tab.bg : 'transparent', border: `1px solid ${outputTab === tab.id ? tab.bd : 'rgb(var(--dim))'}`, color: outputTab === tab.id ? tab.col : 'rgb(var(--muted))', fontWeight: outputTab === tab.id ? 700 : 400 }}
                     className="rounded-md px-[0.5625rem] py-[0.1875rem] text-[0.6875rem] cursor-pointer font-mono transition-all duration-[120ms] flex-shrink-0 whitespace-nowrap">
                     {tab.label}
@@ -2643,14 +2675,14 @@ export default function Loom() {
                 )}
               </div>
               {/* Mobile Row 2: Action buttons — PC order: ▼ 📸 ✏️ 🗑 | flex-1 | token | COPY */}
-              <div className={`flex-shrink-0 flex items-center gap-[0.3125rem] ${outputExpanded ? 'mb-1.5' : 'mb-0'}`}>
-                <button onClick={() => setOutputExpanded(p => !p)}
+              <div className={`flex-shrink-0 flex flex-wrap items-center gap-[0.3125rem] ${outputExpanded ? 'mb-1.5' : 'mb-0'}`}>
+                <button aria-label={lang === 'ja' ? '出力欄' : 'Output'} aria-expanded={outputExpanded} onClick={() => setOutputExpanded(p => !p)}
                   className="bg-transparent border border-dim rounded-md text-muted cursor-pointer text-[0.6875rem] px-[0.4375rem] py-[0.3125rem]">{outputExpanded ? '▼' : '▲'}</button>
                 <button onClick={handleSnapshot} disabled={!posText} title={lang === 'ja' ? 'スナップショット（履歴に手動保存）' : 'Snapshot'}
                   style={{ background: snapped ? warnColor + '22' : 'none', border: `1px solid ${snapped ? warnColor + '60' : 'rgb(var(--dim))'}` }}
                   className={`rounded-md px-[0.5625rem] py-[0.3125rem] text-xs inline-flex items-center justify-center leading-none transition-all duration-200 ${snapped ? 'text-warn' : 'text-muted'} ${posText ? 'cursor-pointer' : 'cursor-default'}`}>📸</button>
                 {outputTab !== 'natural' && (
-                  <button onClick={() => { if (!outputEditMode) { if (!outputEditText) setOutputEditText(currentText); setOutputEditMode(true); setOutputExpanded(true); } else { setOutputEditMode(false); } }}
+                  <button aria-pressed={outputEditMode} onClick={toggleOutputEdit}
                     disabled={!currentText} title={lang === 'ja' ? 'コピー前に手直し' : 'Edit before copy'}
                     style={{ background: outputEditMode ? warnColor + '22' : 'none', border: `1px solid ${outputEditMode ? warnColor + '60' : 'rgb(var(--dim))'}`, color: outputEditMode ? warnColor : 'rgb(var(--muted))' }}
                     className="rounded-md px-[0.5625rem] py-[0.3125rem] text-[0.6875rem] transition-all duration-200 cursor-pointer disabled:cursor-default font-mono">✏️</button>
@@ -2689,7 +2721,7 @@ export default function Loom() {
                     setToolSuffixes(prev => ({ ...prev, [activeTool]: next }));
                   };
                   return (
-                    <div className="flex flex-shrink-0 rounded-md overflow-hidden border border-dim">
+                    <div className="flex order-last flex-shrink-0 rounded-md overflow-hidden border border-dim">
                       {['1:1', '3:2', '16:9', '9:16'].map(r => (
                         <button key={r} onClick={() => applyAr(r)}
                           className="bg-transparent border-r border-dim last:border-r-0 px-1.5 py-[0.1875rem] text-[0.5625rem] font-mono cursor-pointer whitespace-nowrap transition-colors duration-100"
@@ -2709,7 +2741,7 @@ export default function Loom() {
                 )}
                 <button onClick={handleCopy} disabled={!textToCopy}
                   style={{ background: copied ? goodColor + '20' : textToCopy ? 'linear-gradient(135deg,#4a6fff,#8a4fff)' : 'rgb(var(--dim))', border: `1px solid ${copied ? goodColor + '60' : 'transparent'}`, color: copied ? goodColor : textToCopy ? 'white' : 'rgb(var(--muted))', cursor: textToCopy ? 'pointer' : 'default', letterSpacing: '0.04em' }}
-                  className="rounded-lg px-4 py-1.5 text-xs font-bold transition-all duration-200 min-w-[4.75rem]">
+                  className="rounded-lg px-2 py-1.5 text-xs font-bold transition-all duration-200 min-w-[4rem]">
                   {copied ? '✓' : '📋 COPY'}
                 </button>
               </div>
@@ -2718,37 +2750,12 @@ export default function Loom() {
             /* PC: 2-row layout */
             <div className="flex-shrink-0 flex flex-col gap-[0.3125rem]">
               {/* Row 1: Tool | │ | ポジティブ ネガティブ 自然文 [JA/EN] | flex-1 | 🎲バリエ | ◎解析 */}
-              <div className="flex items-center gap-1.5">
-                {/* Tool picker */}
-                <div className="relative flex-shrink-0">
-                  <button onClick={() => setToolPickerOpen(p => !p)} title={lang === 'ja' ? tool.note : tool.noteEn}
-                    className="flex items-center gap-[0.3125rem] rounded-md px-[0.5625rem] py-1 text-[0.6875rem] font-mono font-bold cursor-pointer whitespace-nowrap"
-                    style={{ background: 'rgb(var(--tint-accent))', border: '1px solid rgb(var(--c-blue) / 0.35)', color: 'rgb(var(--c-blue-s))' }}>
-                    {tool.icon} {lang === 'ja' ? tool.name : tool.nameEn}
-                    {tool.stripWeights && <span className="text-[0.5625rem] text-warn font-normal">w-off</span>}
-                    <span className="text-[0.5625rem]">▾</span>
-                  </button>
-                  {toolPickerOpen && (
-                    <>
-                      <div className="fixed inset-0 z-[149]" onClick={() => setToolPickerOpen(false)} />
-                      <div className="absolute left-0 top-full mt-1 z-[150] bg-surface border border-line rounded-[0.5625rem] shadow-xl py-1 min-w-[15rem]">
-                        {TOOLS.map(t => (
-                          <button key={t.id} onClick={() => { setActiveTool(t.id); setEditingSuffix(false); setToolPickerOpen(false); }}
-                            className="w-full text-left px-3 py-[0.4375rem] text-[0.6875rem] font-mono cursor-pointer hover:bg-surfalt flex items-center gap-2"
-                            style={{ color: activeTool === t.id ? 'rgb(var(--c-blue-s))' : 'rgb(var(--text) / 0.8)' }}>
-                            <span className="w-4 text-center text-[0.625rem]">{activeTool === t.id ? '✓' : ''}</span>
-                            <span className="flex-1">{t.icon} {t.name}</span>
-                            <span className="text-[0.625rem] text-muted">{lang === 'ja' ? t.note : t.noteEn}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {toolPicker}
                 <span className="text-dim flex-shrink-0 select-none text-[0.6875rem]">│</span>
                 {/* Tabs */}
                 {[{ id: 'positive', label: lang === 'ja' ? '✦ ポジティブ' : '✦ Positive', col: 'rgb(var(--c-blue))', bg: 'rgb(var(--c-blue) / 0.12)', bd: 'rgb(var(--c-blue) / 0.5)' }, { id: 'negative', label: lang === 'ja' ? '✕ ネガティブ' : '✕ Negative', col: 'rgb(var(--c-red))', bg: 'rgb(var(--c-red) / 0.12)', bd: 'rgb(var(--c-red) / 0.5)' }, { id: 'natural', label: lang === 'ja' ? '✎ 自然文' : '✎ Natural', col: 'rgb(var(--c-green))', bg: 'rgb(var(--c-green) / 0.12)', bd: 'rgb(var(--c-green) / 0.5)' }].map(tab => (
-                  <button key={tab.id} onClick={() => { setOutputTab(tab.id); setOutputEditMode(false); }}
+                  <button key={tab.id} aria-pressed={outputTab === tab.id} onClick={() => setOutputTab(tab.id)}
                     style={{ background: outputTab === tab.id ? tab.bg : 'transparent', border: `1px solid ${outputTab === tab.id ? tab.bd : 'rgb(var(--dim))'}`, color: outputTab === tab.id ? tab.col : 'rgb(var(--muted))', fontWeight: outputTab === tab.id ? 700 : 400 }}
                     className="rounded-md px-2.5 py-1 text-[0.6875rem] cursor-pointer font-mono transition-all duration-[120ms] flex-shrink-0">
                     {tab.label}
@@ -2777,7 +2784,7 @@ export default function Loom() {
                     )}
                   </>
                 )}
-                <span className="text-dim flex-shrink-0 select-none text-[0.6875rem] mx-0.5">│</span>
+                <div className="ml-auto flex gap-1.5">
                 {/* バリエ + 解析 */}
                 <button onClick={startVariations} disabled={!posText}
                   title={lang === 'ja' ? 'バリエーションを3種類生成' : 'Generate 3 variations'}
@@ -2791,17 +2798,18 @@ export default function Loom() {
                   className="rounded-md px-[0.5625rem] py-1 text-[0.6875rem] cursor-pointer font-mono flex-shrink-0">
                   ◎ {lang === 'ja' ? '解析' : 'Analyze'}
                 </button>
+                </div>
               </div>
               {/* Row 2: ▼ 📸 ✏️ 🗑 [sfx] | flex-1 | [token] [COPY] */}
-              <div className={`flex items-center gap-1.5 ${outputExpanded ? 'mb-0.5' : 'mb-0'}`}>
+              <div className={`flex flex-wrap items-center gap-1.5 ${outputExpanded ? 'mb-0.5' : 'mb-0'}`}>
                 {/* Left: collapse + snapshot + edit + reset */}
-                <button onClick={() => setOutputExpanded(p => !p)} title={lang === 'ja' ? '出力エリアを折りたたむ/展開' : 'Collapse/expand output'}
+                <button aria-expanded={outputExpanded} onClick={() => setOutputExpanded(p => !p)} title={lang === 'ja' ? '出力エリアを折りたたむ/展開' : 'Collapse/expand output'}
                   className="bg-transparent border border-dim rounded-md text-muted cursor-pointer text-[0.6875rem] px-[0.4375rem] py-1 flex-shrink-0">{outputExpanded ? '▼' : '▲'}</button>
                 <button onClick={handleSnapshot} disabled={!posText} title={lang === 'ja' ? 'スナップショット（履歴に手動保存）' : 'Snapshot'}
                   style={{ background: snapped ? warnColor + '22' : 'none', border: `1px solid ${snapped ? warnColor + '60' : 'rgb(var(--dim))'}` }}
                   className={`rounded-md px-[0.5625rem] py-1 text-xs inline-flex items-center justify-center leading-none transition-all duration-200 flex-shrink-0 ${snapped ? 'text-warn' : 'text-muted'} ${posText ? 'cursor-pointer' : 'cursor-default'}`}>📸</button>
                 {outputTab !== 'natural' && (
-                  <button onClick={() => { if (!outputEditMode) { if (!outputEditText) setOutputEditText(currentText); setOutputEditMode(true); setOutputExpanded(true); } else { setOutputEditMode(false); } }}
+                  <button aria-pressed={outputEditMode} onClick={toggleOutputEdit}
                     disabled={!currentText} title={lang === 'ja' ? 'コピー前に手直し' : 'Edit before copy'}
                     style={{ background: outputEditMode ? warnColor + '22' : 'none', border: `1px solid ${outputEditMode ? warnColor + '60' : 'rgb(var(--dim))'}`, color: outputEditMode ? warnColor : 'rgb(var(--muted))' }}
                     className="rounded-md px-[0.5625rem] py-1 text-[0.6875rem] transition-all duration-200 cursor-pointer disabled:cursor-default font-mono flex-shrink-0">✏️</button>
@@ -3111,8 +3119,8 @@ export default function Loom() {
           )}
           {outputExpanded && (outputEditMode && outputTab !== 'natural' ? (
             <textarea
-              value={outputEditText}
-              onChange={e => setOutputEditText(e.target.value)}
+              value={copyDraft.text}
+              onChange={e => setCopyDraft({ ...copyDraft, text: e.target.value })}
               style={{ border: `2px solid ${warnColor}60` }}
               className="flex-1 min-h-[2.625rem] bg-bg rounded-lg px-3 py-[0.5625rem] text-xs font-mono leading-[1.65] break-all text-prompt outline-none resize-none"
               autoFocus
@@ -3182,14 +3190,14 @@ export default function Loom() {
 
       {/* ── SAVE TOAST ── */}
       {(savedCurrentEdit || saveFailed) && (
-        <div className="fixed top-[4.25rem] left-0 right-0 flex justify-center z-[500] pointer-events-none">
+        <div className={`fixed z-[500] flex justify-center pointer-events-none ${saveFailed ? "top-[6rem] left-0 right-0" : "bottom-3 right-1"}`}>
           <div key={saveFailed ? 'err' : 'saved'} role={saveFailed ? 'alert' : 'status'}
             className="mx-3 px-3.5 py-[0.4375rem] rounded-[1.25rem] text-center text-xs font-semibold shadow-lg"
             style={{
               animation: savedCurrentEdit ? 'loom-toast-full 2.6s ease-out forwards' : undefined,
-              background: savedCurrentEdit ? goodColor + '20' : 'rgb(var(--surface))',
+              background: 'rgb(var(--surface))',
               border: `1px solid ${savedCurrentEdit ? goodColor + '50' : 'rgb(var(--c-red) / 0.4)'}`,
-              color: savedCurrentEdit ? goodColor : 'rgb(var(--c-red))',
+              color: savedCurrentEdit ? 'rgb(var(--good-text))' : 'rgb(var(--c-red))',
               backdropFilter: 'blur(8px)',
             }}>
             {savedCurrentEdit
@@ -3324,13 +3332,14 @@ export default function Loom() {
           onOpenSettings={() => { setSettingsTab('api'); dismissWelcome(); setSettingsOpen(true); }}
         />
       )}
-      <GlobalTagSearch
-        open={globalSearchOpen}
+      {globalSearchOpen && <GlobalTagSearch
+        visibleBlocks={visibleBlocks}
+        onJump={jumpToBlock}
         onClose={() => setGlobalSearchOpen(false)}
         blocks={blocks}
         lang={lang}
         onToggleTag={handleGlobalTagToggle}
-      />
+      />}
     </div>
   );
 }

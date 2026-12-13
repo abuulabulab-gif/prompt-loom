@@ -314,6 +314,10 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
     const blocks = char.blocks || [];
     const target = blocks.find(b => b.id === blockId);
     if (!target || !tags.trim()) return;
+    if (target.locked) {
+      window.alert(lang === 'ja' ? 'エディタでブロックのロックを解除してください。' : 'Unlock this block in the editor first.');
+      return;
+    }
     let text = target.text;
     for (const tag of splitTags(tags)) {
       if (!hasTag(text, tag)) text = appendTag(text, tag, target.strength || '1.0');

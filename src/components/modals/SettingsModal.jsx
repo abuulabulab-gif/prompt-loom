@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect } from "react";
 
+import { TOOLS } from '../../data/tools.js';
 import { CHANGELOG } from '../../data/changelog.js';
 
 const APP_VERSION = CHANGELOG[0].v;
@@ -22,14 +23,7 @@ const SHORTCUTS = (lang) => [
   },
   {
     group: lang === 'ja' ? 'AIツール' : 'AI Tools',
-    items: [
-      { keys: ['1'], action: lang === 'ja' ? '汎用' : 'General' },
-      { keys: ['2'], action: 'Midjourney' },
-      { keys: ['3'], action: 'NovelAI' },
-      { keys: ['4'], action: 'SD/WebUI' },
-      { keys: ['5'], action: 'Flux2' },
-      { keys: ['6'], action: 'DALL-E/Copilot' },
-    ],
+    items: TOOLS.map((tool, i) => ({ keys: [String(i + 1)], action: lang === 'ja' ? tool.name : tool.nameEn })),
   },
   {
     group: lang === 'ja' ? 'パネル' : 'Panels',
@@ -169,7 +163,7 @@ const GUIDE = (lang) => [
       { icon: '📋 COPY', text: lang === 'ja' ? 'COPYボタン（Ctrl+Enter）でプロンプトをクリップボードへコピー。AIツールに貼り付けて使用する' : 'COPY (Ctrl+Enter) copies the prompt. Paste into your AI tool to generate' },
       { icon: lang === 'ja' ? '🎲 おまかせ' : '🎲 Random', text: lang === 'ja' ? '「🎲おまかせ」ボタンでゼロからランダムキャラクターを自動生成（🧍キャラ特化/🖼️イラストの2モード）。ネガティブ・ロック済みブロックは対象外' : '"🎲 Random" auto-generates a character from scratch — two modes: 🧍 Char.Focused or 🖼️ Illust. Skips Negative and locked blocks' },
       { icon: lang === 'ja' ? '✦/✕ タブ' : '✦/✕ Tabs', text: lang === 'ja' ? 'Positive（追加ワード）とNegative（除外ワード）タブで管理。タブ切替はP・Nキーでも可能' : 'Positive (include) and Negative (exclude) tabs. P / N keys also switch tabs' },
-      { icon: lang === 'ja' ? '1〜6 切替' : '1〜6 Tools', text: lang === 'ja' ? 'AIツールボタンでMJ・NAI・SD・Flux・DALL-Eの出力形式を切替（1〜6キー）。ツールごとに出力が最適化される' : 'AI tool buttons switch output for MJ, NAI, SD, Flux, DALL-E (keys 1–6). Each tool has optimized output' },
+      { icon: lang === 'ja' ? '出力形式' : 'Output format', text: lang === 'ja' ? `画面下のリストか数字キー（1〜${TOOLS.length}）で、使用する画像生成ツールに合わせて形式を切り替えます。` : `Use the output list or number keys (1–${TOOLS.length}) to select a format for your image generator.` },
       { icon: lang === 'ja' ? 'シンプル' : 'Simple', text: lang === 'ja' ? '⚙️ 設定の「表示モード」でシンプル/ノーマル/エキスパートを切替。シンプルは初心者向けブロックのみ表示。一部の高度な機能はExpertモードでのみ現れる' : '⚙️ Settings → View mode: Simple / Normal / Expert. Simple shows beginner blocks only; some advanced features appear only in Expert mode' },
       { icon: lang === 'ja' ? '⚙️ テーマ設定' : '⚙️ Settings', text: lang === 'ja' ? 'テーマ（ダーク/ライト）・言語（JA/EN）・表示モードは ⚙️ 設定の上部から変更できる' : 'Theme, language, and view mode are changed at the top of the ⚙️ Settings panel' },
       { icon: lang === 'ja' ? '✦ ツール' : '✦ Tool', text: lang === 'ja' ? 'ヘッダーの「✦ ツール」からテンプレート・🎨カラーメーカー・🎯特徴メーカー・🧵マテリアルメーカー・✂️カットメーカー・🌓左右メーカー・キャラ共演・AIタグ生成へアクセス' : '"✦ Tools" in the header opens Template, 🎨 Color Maker, 🎯 Feature Maker, 🧵 Material Maker, ✂️ Cutout Maker, 🌓 Asymmetry Maker, Collab, and AI tag generation' },
@@ -362,7 +356,7 @@ export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds 
             </button>
           </div>
           {/* View mode */}
-          <div className="flex items-center gap-[0.4375rem]">
+          <div className="flex flex-wrap items-center gap-[0.4375rem]">
             <span className="text-muted text-[0.625rem] font-mono whitespace-nowrap">{lang === 'ja' ? '表示モード' : 'View mode'}</span>
             <div className="flex rounded-[0.3125rem] overflow-hidden border border-line">
               {([
@@ -370,7 +364,7 @@ export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds 
                 ['normal', '🗂',  lang === 'ja' ? 'ノーマル' : 'Normal',  'rgb(var(--c-blue))',    'rgb(var(--tint-accent))',       'rgb(var(--c-blue) / 0.38)'],
                 ['expert', '🔧', lang === 'ja' ? 'エキスパート' : 'Expert', 'rgb(var(--c-purple))', 'rgb(var(--c-purple) / 0.13)', 'rgb(var(--c-purple) / 0.38)'],
               ]).map(([mode, icon, label, col, bg, border]) => (
-                <button key={mode} onClick={() => onSetViewMode(mode)}
+                <button key={mode} aria-pressed={viewMode === mode} onClick={() => onSetViewMode(mode)}
                   className="px-[0.5625rem] py-1 text-[0.625rem] font-mono cursor-pointer border-r border-line last:border-r-0 transition-all duration-100 whitespace-nowrap"
                   style={viewMode === mode
                     ? { background: bg, color: col, borderColor: border }

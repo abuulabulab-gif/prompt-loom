@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 
+import Dialog from "./Dialog.jsx";
+
 function fuzzy(query, str) {
   if (!query) return true;
   const q = query.toLowerCase();
@@ -35,18 +37,19 @@ export default function CommandPalette({ commands, lang, onClose }) {
   const run = (cmd) => { onClose(); cmd.action(); };
 
   const onKeyDown = (e) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); setCursor(c => Math.min(c + 1, filtered.length - 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor(c => Math.max(c - 1, 0)); }
-    else if (e.key === 'Enter') { if (filtered[cursor]) run(filtered[cursor]); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (filtered[cursor]) run(filtered[cursor]); }
     else if (e.key === 'Escape') { onClose(); }
   };
 
   const groups = [...new Set(filtered.map(c => c.group))];
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[400] flex items-start justify-center pt-[12vh]" onClick={onClose}>
+    <Dialog label={lang === 'ja' ? 'コマンド' : 'Commands'} onClose={onClose} className="loom-search">
       <div onClick={e => e.stopPropagation()}
-        className="bg-surface border border-linebright rounded-[0.875rem] w-full max-w-[33.75rem] overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.7)]">
+        className="min-h-0 flex flex-col bg-surface border border-linebright rounded-[0.875rem] w-full max-w-[33.75rem] overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.7)]">
 
         {/* Search input */}
         <div className="flex items-center gap-2 px-3.5 py-[0.6875rem] border-b border-line">
@@ -57,7 +60,7 @@ export default function CommandPalette({ commands, lang, onClose }) {
             onChange={e => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder={lang === 'ja' ? 'コマンドを検索...' : 'Search commands...'}
-            className="flex-1 bg-transparent text-fg text-[0.8125rem] outline-none placeholder:text-dim font-mono"
+            className="flex-1 min-w-0 bg-transparent text-fg text-[0.8125rem] outline-none placeholder:text-dim font-mono"
           />
           <kbd className="text-dim text-[0.625rem] font-mono border border-dim rounded px-[0.3125rem] py-0.5">Esc</kbd>
         </div>
@@ -115,6 +118,6 @@ export default function CommandPalette({ commands, lang, onClose }) {
           <span className="text-dim text-[0.625rem] font-mono">Esc {lang === 'ja' ? '閉じる' : 'close'}</span>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

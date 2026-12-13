@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.12',
+    ja: '初回ガイドからすぐに編集を始められます。スマホでもタグ検索を開けるようになり、名前の一致を優先して候補を表示します。検索からロック中のタグは変更できません。検索・ブロック一覧・コマンドから指定したブロックに移動できます。端末に前回選んだキャラを記録し、コピー前の手直しが別のキャラや出力に混ざらないようにしました。狭い画面でのキャラノート・集中編集・出力形式の選択を見直しました。',
+    en: 'Start editing directly from the shorter welcome guide. Search tags on mobile, see matching names first and open a block from results, commands or the block list. Locked tags stay protected in search. LOOM remembers the selected character on this device and keeps copy edits separate across characters and output formats. Notes, focus mode and format selection now fit narrower screens.',
+  },
+  {
     v: 'v2.11.2',
     ja: '新しい編集を始めたら、前の編集の「保存済み」表示を消すようにしました。端末に保存できない間は、キャラをバックアップする方法を日英で表示します。設定のバージョンを更新履歴と揃えました。',
     en: 'Starting a new edit clears the previous saved indicator. Local save errors stay visible until saving succeeds and explain how to back up your character. Settings shows the version from the latest changelog entry.',
