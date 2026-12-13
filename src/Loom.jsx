@@ -1329,6 +1329,16 @@ export default function Loom() {
   };
 
   // ── Export/Import (1 character) ──
+  // Both exports use .loom. Check file contents before scheduling any state updates.
+  const isPresetFile = d => Array.isArray(d?.costumePresets) || Array.isArray(d?.shotPresets);
+  const readPresetList = items => (items ?? []).map(item => {
+    // Legacy presets may contain just the prompt text.
+    const p = typeof item === 'string' ? { text: item } : item;
+    if (typeof p?.text !== 'string' || [p.name, p.memo, p.negAdd].some(v => v != null && typeof v !== 'string')
+      || (p.bundle != null && (typeof p.bundle !== 'object' || Array.isArray(p.bundle)
+        || Object.values(p.bundle).some(v => typeof v !== 'string')))) throw new Error('invalid preset');
+    return { ...p, id: p.id ?? uid(), name: p.name || p.text };
+  });
   const handleExport = () => downloadJSON(
     { version: 'loom-v4', character: slimCharForSave(activeChar) },
     `loom-${activeChar.name}-${Date.now()}.loom`
@@ -1338,13 +1348,24 @@ export default function Loom() {
     if (!file) return;
     if (file.size > 5_000_000) { alert(lang === 'ja' ? 'ファイルが大きすぎます（最大5MB）' : 'File too large (max 5 MB)'); e.target.value = ''; return; }
     const r = new FileReader();
+    r.onerror = () => alert(lang === 'ja' ? '読み込みに失敗しました' : 'Failed to import file');
     r.onload = (ev) => {
       try {
         const d = JSON.parse(ev.target.result);
         // Support new single-char format and old multi-char format
         const src = d.character ?? d.characters?.[0];
-        if (!src) throw new Error('no data');
-        const imported = { ...src, id: uid(), blocks: mergeCharacterBlocks(src.blocks) };
+        if (!src && isPresetFile(d)) {
+          alert(lang === 'ja' ? '衣装・構図のファイルです。「プリセットを追加読み込み」を選んでください。'
+            : 'This file contains presets. Choose “Add presets from file”.');
+          return;
+        }
+        if (!src || typeof src !== 'object' || Array.isArray(src) ||
+          [src.name, src.color, src.emoji].some(v => v != null && typeof v !== 'string')) throw new Error('invalid character');
+        const imported = {
+          ...src, id: uid(), blocks: mergeCharacterBlocks(src.blocks),
+          costumePresets: readPresetList(src.costumePresets),
+          shotPresets: readPresetList(src.shotPresets),
+        };
         setCharacters(prev => [...prev, imported]);
         setActiveCharId(imported.id);
         setOrderUpdatedAt(Date.now());
@@ -1365,17 +1386,31 @@ export default function Loom() {
     const file = e.target.files[0]; if (!file) return;
     if (file.size > 1_000_000) { alert(lang === 'ja' ? 'ファイルが大きすぎます（最大1MB）' : 'File too large (max 1 MB)'); e.target.value = ''; return; }
     const r = new FileReader();
+    r.onerror = () => alert(lang === 'ja' ? 'プリセットの読み込みに失敗しました' : 'Failed to import presets');
     r.onload = (ev) => {
       try {
         const d = JSON.parse(ev.target.result);
+        if (d.character || d.characters?.[0]) {
+          alert(lang === 'ja' ? 'キャラのファイルです。「バックアップから復元」を選んでください。'
+            : 'This is a character file. Choose “Restore from backup”.');
+          return;
+        }
+        if (!isPresetFile(d)) throw new Error('no presets');
+        const costumes = readPresetList(d.costumePresets);
+        const shots = readPresetList(d.shotPresets);
+        if (!costumes.length && !shots.length) {
+          alert(lang === 'ja' ? 'プリセットが空です。衣装か構図を保存してから書き出してください。'
+            : 'This file is empty. Save a costume or shot preset before exporting.');
+          return;
+        }
         const merge = (existing, incoming) => {
           const ids = new Set((existing || []).map(p => p.name + p.text));
           return [...(existing || []), ...(incoming || []).filter(p => !ids.has(p.name + p.text)).map(p => ({ ...p, id: uid() }))];
         };
         setCharacters(prev => prev.map(c => c.id === activeCharId ? {
           ...c,
-          costumePresets: merge(c.costumePresets, d.costumePresets),
-          shotPresets:    merge(c.shotPresets,    d.shotPresets),
+          costumePresets: merge(c.costumePresets, costumes),
+          shotPresets:    merge(c.shotPresets,    shots),
         } : c));
       } catch { alert(lang === 'ja' ? 'プリセットの読み込みに失敗しました' : 'Failed to import presets'); }
     };

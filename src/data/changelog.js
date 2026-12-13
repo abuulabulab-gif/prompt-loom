@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.12.4',
+    ja: 'キャラとプリセットの .loom ファイルを取り違えたとき、正しい読み込み先を案内します。プリセットが空のときや壊れているときも、追加する前にお知らせします。',
+    en: 'If you pick a character or preset .loom file in the wrong menu, LOOM now points you to the right one. Empty or malformed presets are flagged before import.',
+  },
+  {
     v: 'v2.12.3',
     ja: 'キャラ特化のおまかせで、ロックやカスタム欄に「close-up」があっても「full body」が付く問題を修正。重み付きの指定と重なる自動の固定語も省きます。',
     en: 'Character mode now keeps locked and custom tags ahead of preset defaults, including weighted tags. A close-up no longer gets an automatic full body tag.',

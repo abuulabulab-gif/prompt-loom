@@ -176,3 +176,55 @@ test('copy failure is announced and retry uses the visible edits only', async ({
   await expect(output).not.toContainText('Copied!', { timeout: 500 });
   expect(errors).toEqual([]);
 });
+
+test('wrong .loom file explains where to retry without changing the active character', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const messages = [];
+  page.on('dialog', async d => { messages.push(d.message()); await d.accept(); });
+  const add = 'プリセットを追加読み込み', restore = 'バックアップから復元';
+  const load = async (action, data) => {
+    await page.getByTitle('キャラのバックアップ・復元').click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: new RegExp(action) }).click();
+    await (await chooser).setFiles({
+      name: 'backup.loom', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(data)),
+    });
+  };
+  const failed = async (action, data, message) => {
+    const index = messages.length;
+    await load(action, data);
+    await expect.poll(() => messages[index], { timeout: 2000 }).toContain(message);
+  };
+  const editor = page.locator('#block-artstyle textarea').first();
+  await editor.fill('watercolor');
+  const character = { name: '再開用', blocks: [] };
+  const preset = { costumePresets: [{ name: '試験用衣装', text: 'blue jacket' }] };
+  await failed(add, { version: 'loom-v4', character }, restore);
+  await failed(restore, preset, add);
+  await failed(add, { costumePresets: [null] }, '読み込みに失敗');
+  await failed(restore, { character: { ...character, shotPresets: [{ text: 'wide', memo: {} }] } }, '読み込みに失敗');
+  await failed(add, { shotPresets: [], costumePresets: [] }, '空');
+  await failed(add, { shotPresets: 'x'.repeat(1_000_000) }, '最大1MB');
+  await failed(restore, { character: { memo: 'x'.repeat(5_000_000) } }, '最大5MB');
+  await expect(editor).toHaveValue('watercolor');
+  await load(add, preset);
+  const details = page.getByRole('button', { name: /キャラ詳細/ });
+  await details.click();
+  await expect(page.getByText('試験用衣装', { exact: true })).toBeVisible();
+  await expect(editor).toHaveValue('watercolor');
+  await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
+  await page.reload();
+  await details.click();
+  await expect(page.getByText('試験用衣装', { exact: true })).toBeVisible();
+  await expect(editor).toHaveValue('watercolor');
+  await load(restore, { characters: [{ ...character, costumePresets: ['blue scarf'] }] });
+  await expect(page.getByText('「再開用」を追加しました', { exact: false })).toBeVisible();
+  await expect(page.getByText('blue scarf', { exact: true })).toBeVisible();
+  await load(restore, { version: 'loom-v4', character: { ...character, name: '現行形式' } });
+  await expect(page.getByText('「現行形式」を追加しました', { exact: false })).toBeVisible();
+  await load(add, { shotPresets: ['wide shot'] });
+  await expect(page.getByText('wide shot', { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
