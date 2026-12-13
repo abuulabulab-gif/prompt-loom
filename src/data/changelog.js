@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.12.1',
+    ja: 'テンプレートの取り消しで別のキャラが書き換わる問題を修正。コピーできないときに案内を表示します。絵文字を含む共有リンクの読み込みと、リンクエラー時の自動保存を修正しました。',
+    en: 'Template undo now stays with its character. Clipboard failures are visible. Fixed shared links containing emoji and kept local autosave working when a link fails to load.',
+  },
+  {
     v: 'v2.12',
     ja: '初回ガイドからすぐに編集を始められます。スマホでもタグ検索を開けるようになり、名前の一致を優先して候補を表示します。検索からロック中のタグは変更できません。検索・ブロック一覧・コマンドから指定したブロックに移動できます。端末に前回選んだキャラを記録し、コピー前の手直しが別のキャラや出力に混ざらないようにしました。狭い画面でのキャラノート・集中編集・出力形式の選択を見直しました。',
     en: 'Start editing directly from the shorter welcome guide. Search tags on mobile, see matching names first and open a block from results, commands or the block list. Locked tags stay protected in search. LOOM remembers the selected character on this device and keeps copy edits separate across characters and output formats. Notes, focus mode and format selection now fit narrower screens.',

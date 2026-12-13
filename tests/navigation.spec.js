@@ -70,3 +70,71 @@ test('copy edits stay with their source and saved character selection survives r
   await page.getByRole('button', { name: '復元', exact: true }).first().click();
   await expect(output).toContainText('watercolor');
 });
+
+test('shared Japanese text survives URL parsing and long links do not stop autosave', async ({ page }) => {
+  await page.getByLabel('キャラ名').fill('Local test');
+  await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
+  const share = Buffer.from(JSON.stringify({ name: '風景🌅', blocks: [{ id: 'artstyle', text: '湖畔の夕暮れ' }] })).toString('base64');
+  expect(share).toContain('+');
+  const originalUrl = page.url();
+  await page.goto(originalUrl + '?share=' + share);
+  await expect(page.getByLabel('キャラ名')).toHaveValue('風景🌅');
+  await expect(page.locator('.loom-output')).toContainText('湖畔の夕暮れ');
+  // Vite rejects huge HTTP headers, so simulate an already loaded offline page.
+  await page.addInitScript(() => {
+    if (location.search === '?oversized') history.replaceState({}, '', '?share=' + 'a'.repeat(30001));
+  });
+  await page.goto(originalUrl + '?oversized');
+  await expect(page.getByRole('alert').filter({ hasText: '共有' })).toBeVisible();
+  await expect(page).toHaveURL(originalUrl);
+  await page.getByLabel('キャラ名').fill('Still saving');
+  await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('キャラ名')).toHaveValue('Still saving');
+});
+
+test('template undo cannot overwrite a different character', async ({ page }) => {
+  const style = page.locator('#block-artstyle textarea').first();
+  await page.getByLabel('キャラ名').fill('First test');
+  await style.fill('first watercolor');
+  await style.blur();
+  await page.keyboard.press('t');
+  await page.getByText('アニメ標準', { exact: true }).first().click();
+  await expect(style).toHaveValue(/cel shading/);
+  const undo = page.getByRole('button', { name: '元に戻す', exact: true });
+  await expect(undo).toBeVisible();
+  await page.getByRole('button', { name: /新キャラ/ }).click();
+  await style.fill('second sketch');
+  if (await undo.isVisible()) await undo.click();
+  await expect(style).toHaveValue('second sketch', { timeout: 800 });
+  await expect(undo).toHaveCount(0);
+  await expect(page.locator('#block-artstyle').getByTitle('テンプレート適用前に戻す')).toHaveCount(0);
+  await page.getByText('First test', { exact: true }).first().click();
+  await undo.click();
+  await expect(style).toHaveValue('first watercolor');
+});
+
+test('copy failure is announced and retry uses the visible edits only', async ({ page }) => {
+  const output = page.locator('.loom-output');
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async () => { throw new DOMException('not allowed', 'NotAllowedError'); } },
+  }));
+  await output.getByTitle('コピー前に手直し').click();
+  await output.locator('textarea').fill('first edit');
+  await page.keyboard.press('Control+Enter');
+  const error = page.getByRole('alert').filter({ hasText: 'コピーできませんでした' });
+  await expect(error).toBeVisible({ timeout: 1200 });
+  await expect(output.locator('textarea')).toHaveValue('first edit');
+  await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copiedText = text; }; });
+  await output.locator('textarea').fill('second edit');
+  await output.getByRole('button', { name: /COPY/ }).click();
+  await expect(output).toContainText('Copied!');
+  expect(await page.evaluate(() => window.copiedText)).toBe('second edit');
+  await expect(error).toHaveCount(0);
+  await output.locator('textarea').fill('third edit');
+  await expect(output).not.toContainText('Copied!', { timeout: 500 });
+  expect(errors).toEqual([]);
+});

@@ -184,14 +184,15 @@ export default function Loom() {
   const [editingSuffix, setEditingSuffix] = useState(false);
   const [outputTab, setOutputTab] = useState('positive');
   const [copyDraft, setCopyDraft] = useState(null);
-  const [copied, setCopied] = useState(false);
+  const [clipboardResult, setClipboardResult] = useState(null);
+  const [badShare, setBadShare] = useState(false);
   /* ★HINOKO（このPCで動くAI制作工房）連携。
      繋がっている時だけボタンが出る＝公開版（prompt-loom.com）には現れない。
      コードを分岐させず、実行時に確かめる（RIN-OS DESIGN §3t）。 */
   const [hinoko, setHinoko] = useState(null);
   const [sentToHinoko, setSentToHinoko] = useState(false);
   const [snapped, setSnapped] = useState(false);
-  const [shared, setShared] = useState(false);
+  const shared = clipboardResult?.shared && clipboardResult.charId === activeCharId;
   const [outputExpanded, setOutputExpanded] = useState(true);
   const [outputHeight, setOutputHeight] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth < 600 ? 185 : 220
@@ -311,7 +312,9 @@ export default function Loom() {
   const [tagSuggestError, setTagSuggestError] = useState('');
   const [jumpOpen, setJumpOpen] = useState(false);
   // Template undo buffer: stores block text snapshot before template apply
-  const [templateUndoBuf, setTemplateUndoBuf] = useState(null); // null | { blockTexts: {[id]: string}, timer: any }
+  const [lastTemplate, setTemplateUndoBuf] = useState(null);
+  // キャラを切り替えても、適用元へ戻った時だけ12秒以内の取り消しを使える。
+  const templateUndoBuf = lastTemplate?.charId === activeCharId ? lastTemplate : null;
   const templateUndoTimerRef = useRef(null);
   const sidebarLastTapRef = useRef({});
 
@@ -378,21 +381,32 @@ export default function Loom() {
         const sp = new URLSearchParams(window.location.search);
         const shareParam = sp.get('share');
         if (shareParam) {
-          if (shareParam.length > 30000) return;
-          const binStr = atob(shareParam);
+          // 旧リンクでは Base64 の + が URLSearchParams によって空白に変わる。
+          if (shareParam.length > 30000) throw new Error('Share too long');
+          const binStr = atob(shareParam.replaceAll(' ', '+'));
           const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(binStr, c => c.charCodeAt(0))));
-          if (payload?.blocks) {
-            const imported = makeCharacter(payload.name || 'Shared', payload.color || CHAR_COLORS[0], payload.emoji || CHAR_EMOJIS[0]);
-            imported.blocks = imported.blocks.map(b => {
-              const src = payload.blocks.find(pb => pb.id === b.id);
-              return src ? { ...b, text: src.text || '', enabled: src.enabled !== false } : b;
-            });
-            setCharacters(prev => [...prev, imported]);
-            setActiveCharId(imported.id);
-            window.history.replaceState({}, '', window.location.pathname);
+          if (!Array.isArray(payload?.blocks) ||
+              [payload.name, payload.color, payload.emoji].some(value => value != null && typeof value !== 'string') ||
+              payload.blocks.some(b => typeof b?.id !== 'string' || typeof b.text !== 'string')) {
+            throw new Error('Invalid shared character');
           }
+          const imported = makeCharacter(payload.name || 'Shared', payload.color || CHAR_COLORS[0], payload.emoji || CHAR_EMOJIS[0]);
+          imported.blocks = imported.blocks.map(b => {
+            const src = payload.blocks.find(pb => pb.id === b.id);
+            return src ? { ...b, text: src.text || '', enabled: src.enabled !== false } : b;
+          });
+          setCharacters(prev => [...prev, imported]);
+          setActiveCharId(imported.id);
+          window.history.replaceState({}, '', window.location.pathname);
         }
-      } catch {}
+      } catch {
+        setBadShare(true);
+        // 次回の再読み込みでも同じ長い URL を要求し続けない。
+        const url = new URL(window.location.href);
+        url.searchParams.delete('share');
+        window.history.replaceState({}, '', url);
+      }
+      // 読み込めない共有リンクでも、端末内のキャラの自動保存は有効にする。
       setLoaded(true);
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -827,16 +841,29 @@ export default function Loom() {
     setCharacters(prev => prev.map(c => c.id === targetCharId ? { ...c, blocks: c.blocks.map(b => b.id === blockId ? { ...b, text: srcBlock.text } : b) } : c));
   };
 
+  // コピー時点の結果だけを表示する。古い表示のタイマーで次の結果を消さない。
+  const showClipboardResult = result => {
+    setClipboardResult(result);
+    setTimeout(() => setClipboardResult(prev => prev === result ? null : prev), result.error ? 5000 : 2200);
+  };
+
   // ── Share URL ──
-  const copyShareUrl = () => {
+  const copyShareUrl = async () => {
     try {
       // Only include non-empty enabled blocks to keep URL short
       const payload = { name: activeChar.name, emoji: activeChar.emoji, color: activeChar.color, blocks: activeChar.blocks.filter(b => b.enabled !== false && b.text?.trim()).map(b => ({ id: b.id, text: b.text })) };
       const bytes = new TextEncoder().encode(JSON.stringify(payload));
       const encoded = btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''));
-      const url = `${window.location.origin}${window.location.pathname}?share=${encoded}`;
-      navigator.clipboard.writeText(url).then(() => { setShared(true); setTimeout(() => setShared(false), 2000); });
-    } catch {}
+      if (encoded.length > 30000) {
+        showClipboardResult({ error: 'length' });
+        return;
+      }
+      const url = `${window.location.origin}${window.location.pathname}?share=${encodeURIComponent(encoded)}`;
+      await navigator.clipboard.writeText(url);
+      showClipboardResult({ shared: true, charId: activeCharId });
+    } catch {
+      showClipboardResult({ error: 'copy' });
+    }
   };
 
   // ── 素体モード（シーン系ブロック一括mute）──
@@ -876,7 +903,7 @@ export default function Loom() {
       if (negB) snapshot['negative'] = negB.text;
     }
     if (templateUndoTimerRef.current) clearTimeout(templateUndoTimerRef.current);
-    setTemplateUndoBuf({ blockTexts: snapshot, blockEnabled: enabledSnapshot, mutedCount: muteIds.size, negHintJa: tmpl.negHintJa, negHintEn: tmpl.negHintEn });
+    setTemplateUndoBuf({ charId: activeCharId, blockTexts: snapshot, blockEnabled: enabledSnapshot, mutedCount: muteIds.size, negHintJa: tmpl.negHintJa, negHintEn: tmpl.negHintEn });
     templateUndoTimerRef.current = setTimeout(() => setTemplateUndoBuf(null), 12000);
 
     setCharacters(prev => prev.map(c => {
@@ -956,8 +983,10 @@ export default function Loom() {
       if (c.id !== activeCharId || !c.tmplBase) return c;
       return { ...c, blocks: applyBlockSnapshot(c.blocks, c.tmplBase.texts, c.tmplBase.enabled) };
     }));
-    clearTimeout(templateUndoTimerRef.current);
-    setTemplateUndoBuf(null);
+    if (templateUndoBuf) {
+      clearTimeout(templateUndoTimerRef.current);
+      setTemplateUndoBuf(null);
+    }
   };
 
   // 現在の状態を新しいベースとして記録し直す
@@ -1037,6 +1066,8 @@ export default function Loom() {
   const outputEditMode = copyDraft?.charId === activeCharId && copyDraft?.tool === activeTool &&
     copyDraft?.tab === outputTab && copyDraft?.source === currentText;
   const textToCopy = outputEditMode ? copyDraft.text : currentText;
+  const copied = clipboardResult?.charId === activeCharId && clipboardResult?.tab === outputTab &&
+    clipboardResult.tool === activeTool && clipboardResult.text === textToCopy;
   const toggleOutputEdit = () => {
     setCopyDraft(outputEditMode ? null : { charId: activeCharId, tool: activeTool, tab: outputTab, source: currentText, text: currentText });
     setOutputExpanded(true);
@@ -1078,33 +1109,37 @@ export default function Loom() {
   const addToPromptLog = (entry) =>
     setCharacters(prev => prev.map(c => c.id === activeCharId ? { ...c, promptLog: [entry, ...(c.promptLog || [])].slice(0, 100) } : c));
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!textToCopy) return;
-    navigator.clipboard.writeText(textToCopy).then(() => {
-      setCopied(true); setTimeout(() => setCopied(false), 2200);
-      pushHistory(makeHistoryEntry(false));
-      if (outputTab === 'positive' && textToCopy && localStorage.getItem('loom_autolog_copy') !== 'false') {
-        const log = activeChar.promptLog || [];
-        const lastEntry = log[0];
-        if (lastEntry && lastEntry.posText === textToCopy) {
-          // Same content: update timestamp only, don't create duplicate entry
-          setCharacters(prev => prev.map(c => c.id !== activeCharId ? c : {
-            ...c, promptLog: [{ ...lastEntry, ts: Date.now() }, ...log.slice(1)],
-          }));
-          setAutoLogToast('saved');
-          setTimeout(() => setAutoLogToast(false), 2200);
-        } else if (log.length >= 100) {
-          setAutoLogToast('full');
-          setTimeout(() => setAutoLogToast(false), 2800);
-        } else {
-          const autoTitle = textToCopy.split(',')[0]?.trim().slice(0, 30) || '';
-          const slimBlocks = activeChar.blocks.map(b => { const { cats: _cats, lastRandomPicks: _lrp, ...r } = b; return r; });
-          addToPromptLog({ id: uid(), ts: Date.now(), title: autoTitle, tool: activeTool, labels: [], posText: textToCopy, negText, memo: '', blocks: slimBlocks });
-          setAutoLogToast('saved');
-          setTimeout(() => setAutoLogToast(false), 2200);
-        }
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+    } catch {
+      showClipboardResult({ error: 'copy' });
+      return;
+    }
+    showClipboardResult({ charId: activeCharId, tab: outputTab, tool: activeTool, text: textToCopy });
+    pushHistory(makeHistoryEntry(false));
+    if (outputTab === 'positive' && textToCopy && localStorage.getItem('loom_autolog_copy') !== 'false') {
+      const log = activeChar.promptLog || [];
+      const lastEntry = log[0];
+      if (lastEntry && lastEntry.posText === textToCopy) {
+        // Same content: update timestamp only, don't create duplicate entry
+        setCharacters(prev => prev.map(c => c.id !== activeCharId ? c : {
+          ...c, promptLog: [{ ...lastEntry, ts: Date.now() }, ...log.slice(1)],
+        }));
+        setAutoLogToast('saved');
+        setTimeout(() => setAutoLogToast(false), 2200);
+      } else if (log.length >= 100) {
+        setAutoLogToast('full');
+        setTimeout(() => setAutoLogToast(false), 2800);
+      } else {
+        const autoTitle = textToCopy.split(',')[0]?.trim().slice(0, 30) || '';
+        const slimBlocks = activeChar.blocks.map(b => { const { cats: _cats, lastRandomPicks: _lrp, ...r } = b; return r; });
+        addToPromptLog({ id: uid(), ts: Date.now(), title: autoTitle, tool: activeTool, labels: [], posText: textToCopy, negText, memo: '', blocks: slimBlocks });
+        setAutoLogToast('saved');
+        setTimeout(() => setAutoLogToast(false), 2200);
       }
-    });
+    }
   };
 
   // ── Keyboard shortcuts ──
@@ -3213,6 +3248,19 @@ export default function Loom() {
         className="fixed z-[500] right-4 flex flex-col-reverse gap-2"
         style={{ bottom: (outputExpanded ? outputHeight : 80) + 12 }}
       >
+        {badShare && (
+          <div role="alert" className="flex gap-2 bg-surface border border-line rounded-lg shadow-xl px-3 py-2 text-fg text-xs max-w-[17.5rem]">
+            {lang === 'ja' ? '共有リンクを読み込めませんでした。端末のデータで続けられます。' : 'Could not open this link. You can keep editing your local data.'}
+            <button onClick={() => setBadShare(false)} aria-label={lang === 'ja' ? '閉じる' : 'Dismiss'}>×</button>
+          </div>
+        )}
+        {clipboardResult?.error && (
+          <div role="alert" className="bg-surface border border-line rounded-lg shadow-xl px-3 py-2 text-fg text-xs max-w-[17.5rem]">
+            {clipboardResult.error === 'length'
+              ? (lang === 'ja' ? '共有リンクには長すぎます。バックアップで書き出してください。' : 'Too long for a share link. Export a backup instead.')
+              : (lang === 'ja' ? 'コピーできませんでした。ブラウザーのクリップボードの許可を確認してください。' : 'Copy failed. Check clipboard permission in your browser.')}
+          </div>
+        )}
         {/* Template undo snackbar */}
         {templateUndoBuf && (
           <div className="bg-surface border border-accent/40 rounded-[0.625rem] shadow-xl px-4 py-3 text-[0.6875rem] font-mono max-w-[17.5rem]">
