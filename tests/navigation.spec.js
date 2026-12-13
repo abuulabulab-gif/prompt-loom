@@ -14,7 +14,7 @@ test('random mode fits the character strip and preserves locked text on reload',
   const switcher = page.getByRole('button', { name: /生成モードを切り替え/ });
   const roll = page.getByRole('button', { name: 'おまかせ', exact: true });
   const style = page.locator('#block-artstyle');
-  await style.locator('textarea').first().fill('watercolor');
+  await style.locator('textarea').first().fill('watercolor, close-up');
   await style.getByTitle('編集をロック').click();
   await page.setViewportSize({ width: 320, height: 700 });
   await page.getByRole('button', { name: /▼ 詳細/ }).click();
@@ -37,10 +37,14 @@ test('random mode fits the character strip and preserves locked text on reload',
   await roll.click();
   await expect(output).toContainText('solo');
   await expect(output).toContainText('watercolor');
+  await expect(output).toContainText('close-up');
+  await expect(output).not.toContainText('full body');
   await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
   await page.reload();
   await expect(switcher).toContainText('キャラ特化');
   await expect(output).toContainText('watercolor');
+  await expect(output).toContainText('close-up');
+  await expect(output).not.toContainText('full body');
   await expect(output).toContainText('solo');
 });
 

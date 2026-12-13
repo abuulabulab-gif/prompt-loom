@@ -49,6 +49,23 @@ try {
   neg.text = '';
   seed = 77;
   assert.equal(positive(weaveRandomCharacter(user, 'illust')), positive(result));
+
+  // キャラ特化の自動で入る固定語と、別欄の手入力が同じ・矛盾する場合。
+  for (const locked of [false, true]) {
+    for (const text of ['(standing:1.3), masterpiece', 'close-up, side view', 'white background, simple background']) {
+      const c = fresh(false);
+      const kept = locked ? c.blocks.find(b => b.id === 'attribute') : makeCustomBlock();
+      if (!locked) c.blocks.push(kept);
+      Object.assign(kept, { text, locked, enabled: true });
+      const before = structuredClone(kept);
+      const out = weaveRandomCharacter(c, 'chardesign');
+      assert.deepEqual(out.blocks.find(b => b.id === kept.id), before);
+      const tags = splitTags(positive(out)).map(tag => bareTag(tag).toLowerCase());
+      assert.equal(tags.length, new Set(tags).size, text);
+      assert.equal(detectConflicts(positive(out)).filter(r => r.level !== 'warn').length, 0, text);
+      assert.ok(tags.includes('best quality'), '衝突しない自動の固定語は残す');
+    }
+  }
 } finally {
   Math.random = original;
 }

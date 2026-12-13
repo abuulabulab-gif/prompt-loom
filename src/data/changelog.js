@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.12.3',
+    ja: 'キャラ特化のおまかせで、ロックやカスタム欄に「close-up」があっても「full body」が付く問題を修正。重み付きの指定と重なる自動の固定語も省きます。',
+    en: 'Character mode now keeps locked and custom tags ahead of preset defaults, including weighted tags. A close-up no longer gets an automatic full body tag.',
+  },
+  {
     v: 'v2.12.2',
     ja: 'おまかせの生成モードを文字で表示。ロック中の指定を先に反映し、生成後に重複や矛盾するタグを整理します。手入力のカスタム欄を保ち、候補の並び順による抽選の偏りも抑えました。',
     en: 'Random mode now has a visible label. Generation respects locked tags first, keeps custom blocks, and removes duplicate and conflicting generated tags. Optional categories and parts now shuffle evenly.',

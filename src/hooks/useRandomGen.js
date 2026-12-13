@@ -207,13 +207,16 @@ function reserveTag(tag, excluded, includeRules = true) {
 // ロックと手入力、次にモード固定文を優先。警告だけの組合せは残す。
 function reconcileGeneratedTags(blockMap, fixedIds) {
   const excluded = new Set();
-  const protectedBlock = b => b.locked || fixedIds?.has(b.id);
+  const defaults = [], generated = [];
   for (const b of blockMap.values()) {
-    if (!protectedBlock(b)) continue;
-    for (const seg of splitTags(b.text || '')) reserveTag(bareTag(seg), excluded, false);
+    if (!b.text) continue;
+    if (b.locked) {
+      // 手入力同士は変えない。モードの固定語はユーザー指定より下の優先度で扱う。
+      for (const seg of splitTags(b.text)) reserveTag(bareTag(seg), excluded, false);
+    } else if (fixedIds?.has(b.id)) defaults.push(b);
+    else generated.push(b);
   }
-  for (const b of blockMap.values()) {
-    if (!b.text || protectedBlock(b)) continue;
+  for (const b of [...defaults, ...generated]) {
     const tags = splitTags(b.text);
     const kept = tags.filter(seg => {
       const tag = bareTag(seg).toLowerCase();
