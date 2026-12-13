@@ -330,6 +330,14 @@ export default function Loom() {
     setTheme, setLang, setViewMode, setActiveTool, setToolSuffixes, setHistory,
   });
   const { randomMode, setRandomMode, generateRandomChar } = useRandomGen({ blocks, lang, activeCharId, setCharacters });
+  const toggleRandomMode = () => {
+    const next = randomMode === 'chardesign' ? 'illust' : 'chardesign';
+    setRandomMode(next);
+    localStorage.setItem('loom_randomMode', next);
+  };
+  const modeLabel = randomMode === 'chardesign'
+    ? (lang === 'ja' ? 'キャラ特化' : 'Character')
+    : (lang === 'ja' ? 'イラスト' : 'Illustration');
 
   // ── Storage: load on mount ──
   useEffect(() => {
@@ -1516,7 +1524,7 @@ export default function Loom() {
     { id: 'tab-pos', group: lang === 'ja' ? 'アプリ設定' : 'App', icon: '✦', label: 'Switch to Positive tab', labelJa: 'Positive タブへ切替', shortcut: 'P', action: () => setOutputTab('positive') },
     { id: 'tab-neg', group: lang === 'ja' ? 'アプリ設定' : 'App', icon: '✕', label: 'Switch to Negative tab', labelJa: 'Negative タブへ切替', shortcut: 'N', action: () => setOutputTab('negative') },
     { id: 'view-mode', group: lang === 'ja' ? 'アプリ設定' : 'App', icon: viewMode === 'simple' ? '📋' : viewMode === 'expert' ? '🔧' : '🗂️', label: `View mode: ${viewMode} → cycle`, labelJa: `表示モード切替 (現在: ${viewMode === 'simple' ? 'シンプル' : viewMode === 'expert' ? 'エキスパート' : '通常'})`, action: cycleViewMode },
-    { id: 'toggle-random-mode', group: lang === 'ja' ? 'アプリ設定' : 'App', icon: randomMode === 'chardesign' ? '🧍' : '🖼️', label: `Random mode: ${randomMode} → toggle`, labelJa: `ランダムモード切替 (現在: ${randomMode === 'chardesign' ? 'キャラ特化' : 'イラスト'})`, action: () => setRandomMode(m => { const n = m === 'chardesign' ? 'illust' : 'chardesign'; localStorage.setItem('loom_randomMode', n); return n; }) },
+    { id: 'toggle-random-mode', group: lang === 'ja' ? 'アプリ設定' : 'App', icon: randomMode === 'chardesign' ? '🧍' : '🖼️', label: `Random mode: ${modeLabel} → toggle`, labelJa: `ランダムモード切替 (現在: ${modeLabel})`, action: toggleRandomMode },
     { id: 'share-url', group: lang === 'ja' ? 'アプリ設定' : 'App', icon: '🔗', label: 'Share prompt', labelJa: 'プロンプトをシェア', action: copyShareUrl },
     { id: 'toggle-theme', group: lang === 'ja' ? 'アプリ設定' : 'App', icon: theme === 'dark' ? '☀️' : '🌙', label: 'Toggle theme', labelJa: 'テーマを切替', action: () => setTheme(t => t === 'dark' ? 'light' : 'dark') },
     { id: 'toggle-lang', group: lang === 'ja' ? 'アプリ設定' : 'App', icon: '🌐', label: 'Toggle language JA/EN', labelJa: '言語を切替 JA/EN', action: () => setLang(l => l === 'ja' ? 'en' : 'ja') },
@@ -1556,6 +1564,26 @@ export default function Loom() {
           </div>
         </div>
       ))}
+    </div>
+  );
+
+  const randomControls = (
+    <div className="loom-random flex items-center gap-1.5" role="group" aria-label={lang === 'ja' ? 'おまかせ生成' : 'Random generation'}>
+      <button onClick={toggleRandomMode} className="border border-dim bg-surface text-fg"
+        title={lang === 'ja' ? 'イラストとキャラ特化を切り替え' : 'Switch between illustration and character design'}
+        aria-label={lang === 'ja' ? `生成モードを切り替え（現在は${modeLabel}）` : `Switch mode (currently ${modeLabel})`}>
+        <span aria-hidden="true" className="text-sm">⇄</span> {modeLabel}
+      </button>
+      <button onClick={() => generateRandomChar()} className="loom-roll"
+        title={lang === 'ja' ? 'ロック中の指定とカスタム欄を残して生成' : 'Randomize while keeping locked and custom blocks'}>
+        <svg aria-hidden="true" viewBox="0 0 16 16" width="15" height="15" fill="currentColor">
+          <rect x="1" y="1" width="14" height="14" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          <circle cx="5" cy="5" r="1.25"/><circle cx="11" cy="5" r="1.25"/>
+          <circle cx="8" cy="8" r="1.25"/>
+          <circle cx="5" cy="11" r="1.25"/><circle cx="11" cy="11" r="1.25"/>
+        </svg>
+        {lang === 'ja' ? 'おまかせ' : 'Random'}
+      </button>
     </div>
   );
 
@@ -1877,19 +1905,7 @@ export default function Loom() {
             <div className="mb-[0.5625rem]">
               <div className="flex flex-wrap items-center justify-between gap-1.5 mb-[0.1875rem]">
                 <div className="text-muted text-[0.625rem] font-mono tracking-[0.07em]">📝 {lang === 'ja' ? 'キャラクターメモ（LoRA・設定・コツなど）' : 'Character Memo'}</div>
-                <div className="flex items-center gap-1">
-                  <button onClick={() => setRandomMode(m => { const n = m === 'chardesign' ? 'illust' : 'chardesign'; localStorage.setItem('loom_randomMode', n); return n; })}
-                    title={randomMode === 'chardesign' ? (lang === 'ja' ? 'キャラ特化モード（クリックで切替）' : 'Char.Focused mode (click to switch)') : (lang === 'ja' ? 'イラストモード（クリックで切替）' : 'Illust mode (click to switch)')}
-                    className="flex-shrink-0 border border-dashed rounded-[0.3125rem] px-1.5 py-0.5 cursor-pointer text-[0.625rem] font-mono bg-transparent"
-                    style={{ borderColor: 'rgb(var(--c-purple) / 0.35)', color: 'rgb(var(--muted))' }}>
-                    {randomMode === 'chardesign' ? '🧍' : '🖼️'}
-                  </button>
-                  <button onClick={() => generateRandomChar()}
-                    className="flex-shrink-0 border border-dashed rounded-[0.3125rem] px-[0.4375rem] py-0.5 cursor-pointer text-[0.625rem] font-mono bg-transparent"
-                    style={{ borderColor: 'rgb(var(--c-purple) / 0.5)', color: 'rgb(var(--c-purple))' }}>
-                    🎲 {lang === 'ja' ? 'おまかせ' : 'Random'}
-                  </button>
-                </div>
+                {randomControls}
               </div>
               <textarea value={activeChar.memo} onChange={e => updateChar(activeChar.id, { memo: e.target.value.slice(0, 500) })}
                 maxLength={500}
@@ -1971,19 +1987,9 @@ export default function Loom() {
                 style={{ background: 'rgb(var(--bg))', border: `1px solid ${activeChar.color}60`, color: 'rgb(var(--text))' }}
                 className="rounded-[0.4375rem] text-[0.8125rem] font-bold px-2.5 py-1 outline-none min-w-[5.625rem] max-w-[9.375rem]" />
               <div className="flex-1" />
-              <button onClick={() => setRandomMode(m => { const n = m === 'chardesign' ? 'illust' : 'chardesign'; localStorage.setItem('loom_randomMode', n); return n; })}
-                title={randomMode === 'chardesign' ? (lang === 'ja' ? 'キャラ特化モード（クリックでイラストモードへ）' : 'Char.Focused mode (click for Illust)') : (lang === 'ja' ? 'イラストモード（クリックでキャラ特化モードへ）' : 'Illust mode (click for Char.Focused)')}
-                className="flex-shrink-0 border border-dashed rounded-[0.3125rem] px-[0.4375rem] py-[0.1875rem] cursor-pointer text-[0.625rem] font-mono bg-transparent"
-                style={{ borderColor: 'rgb(var(--c-purple) / 0.35)', color: 'rgb(var(--muted))' }}>
-                {randomMode === 'chardesign' ? '🧍' : '🖼️'}
-              </button>
-              <button onClick={() => generateRandomChar()} title={lang === 'ja' ? (randomMode === 'chardesign' ? 'キャラ特化モードでランダム生成' : 'イラストモードでランダム生成') : (randomMode === 'chardesign' ? 'Random (Char.Focused)' : 'Random (Illust)')}
-                className="flex-shrink-0 border border-dashed rounded-[0.3125rem] px-2 py-[0.1875rem] cursor-pointer text-[0.625rem] font-mono bg-transparent"
-                style={{ borderColor: 'rgb(var(--c-purple) / 0.5)', color: 'rgb(var(--c-purple))' }}>
-                🎲 {lang === 'ja' ? 'おまかせ' : 'Random'}
-              </button>
+              {randomControls}
               <button aria-expanded={charPanelOpen} onClick={() => setCharPanelOpen(p => !p)}
-                className="flex-shrink-0 border border-dim rounded-[0.3125rem] px-2 py-[0.1875rem] text-muted cursor-pointer text-[0.625rem] font-mono whitespace-nowrap">
+                className="flex-shrink-0 border border-dim rounded-md px-2 min-h-8 text-fg cursor-pointer text-xs whitespace-nowrap">
                 {charPanelOpen ? `▲ ${lang === 'ja' ? '閉じる' : 'Close'}` : `⚙ ${lang === 'ja' ? 'キャラ詳細' : 'Details'}`}
               </button>
             </div>

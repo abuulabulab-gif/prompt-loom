@@ -196,9 +196,42 @@ function pickColorCatTag(catId, mode = 'illust') {
   return { en, ja, _tk: color.en, _ci: catId };
 }
 
-function applyExclusionRules(pickedEnTag, excludedTags) {
-  const excl = RANDOM_EXCLUSION_RULES.get(pickedEnTag.toLowerCase());
-  if (excl) excl.forEach(e => excludedTags.add(e.toLowerCase()));
+function reserveTag(tag, excluded, includeRules = true) {
+  const key = tag.toLowerCase();
+  excluded.add(key);
+  CONFLICT_MAP.get(key)?.forEach(t => excluded.add(t));
+  if (includeRules) RANDOM_EXCLUSION_RULES.get(key)?.forEach(t => excluded.add(t.toLowerCase()));
+}
+
+// 生成後に足される色・種族パーツ・コンボにも同じペア判定を適用。
+// ロックと手入力、次にモード固定文を優先。警告だけの組合せは残す。
+function reconcileGeneratedTags(blockMap, fixedIds) {
+  const excluded = new Set();
+  const protectedBlock = b => b.locked || fixedIds?.has(b.id);
+  for (const b of blockMap.values()) {
+    if (!protectedBlock(b)) continue;
+    for (const seg of splitTags(b.text || '')) reserveTag(bareTag(seg), excluded, false);
+  }
+  for (const b of blockMap.values()) {
+    if (!b.text || protectedBlock(b)) continue;
+    const tags = splitTags(b.text);
+    const kept = tags.filter(seg => {
+      const tag = bareTag(seg).toLowerCase();
+      if (excluded.has(tag)) return false;
+      reserveTag(tag, excluded, false);
+      return true;
+    });
+    if (kept.length !== tags.length) b.text = kept.join(', ');
+  }
+}
+
+// 毎回新しく作った候補配列だけを混ぜる。ランダム比較の sort は先頭に偏る。
+function shuffleCandidates(items) {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
 }
 
 // ── タグ抽選の芯（1本）─────────────────────────────────────────────────
@@ -229,8 +262,7 @@ function pickBlockTags(block, globalExcluded, mode = 'illust', boostTags = null)
 
   const accept = (pick, cat) => {
     picks.push(pick);
-    for (const ct of (CONFLICT_MAP.get(pick.en.toLowerCase()) || [])) globalExcluded.add(ct);
-    applyExclusionRules(pick.en, globalExcluded);
+    reserveTag(pick.en, globalExcluded);
     (rules.skipIfPicked?.[cat.n] || []).forEach(n => skippedCats.add(n));
   };
 
@@ -280,8 +312,7 @@ function pickBlockTags(block, globalExcluded, mode = 'illust', boostTags = null)
   };
 
   for (const cat of coreCats) doPick(cat);
-  const shuffledOpt = [...optCats].sort(() => Math.random() - 0.5);
-  for (const cat of shuffledOpt) {
+  for (const cat of shuffleCandidates(optCats)) {
     if (picks.length >= maxPicks) break;
     const prob = RARE_OPT_CAT_NAMES.has(cat.n) ? RARE_OPT_CAT_PROB : RARITY.optCat;
     if (!skippedCats.has(cat.n) && Math.random() < prob) doPick(cat);
@@ -361,7 +392,7 @@ function applyComboRules(blockMap, fixedBlockIds = null) {
     const exclusions = RANDOM_EXCLUSION_RULES.get(rule.tag.toLowerCase());
     if (exclusions) {
       for (const [, b] of blockMap) {
-        if (b.locked) continue;
+        if (b.locked || fixedBlockIds?.has(b.id)) continue;
         for (const excTag of exclusions) {
           if (hasTag(b.text, excTag)) b.text = removeTag(b.text, excTag);
         }
@@ -419,7 +450,7 @@ function buildSpeciesText(picks, block, speciesCat, text) {
         ['scale skin','third eye','paw pads','pointy ears','elf ears'],
       ];
       const numParts = Math.random() < 0.45 ? 2 : 1;
-      const shuffled = pools.slice().sort(() => Math.random() - 0.5);
+      const shuffled = shuffleCandidates(pools);
       for (let i = 0; i < numParts; i++) {
         const pool = shuffled[i];
         const part = pool[Math.floor(Math.random() * pool.length)];
@@ -641,8 +672,8 @@ export function useRandomGen({ blocks, lang, activeCharId, setCharacters }) {
   const generateRandomChar = (mode = randomMode) => {
     if (posText && !window.confirm(
       lang === 'ja'
-        ? '現在のプロンプトをリセットしてランダム生成しますか？'
-        : 'Reset current prompt and generate a random character?'
+        ? 'ロック中のブロックとカスタム欄を残し、ほかの指定をおまかせで作り直しますか？'
+        : 'Randomize the prompt? Locked and custom blocks will be kept.'
     )) return;
 
     setCharacters(prev => prev.map(c =>
@@ -665,10 +696,17 @@ export function weaveRandomCharacter(c, mode) {
         ILLUST_MODE_CONFIG.excludedTags.forEach(t => globalExcluded.add(t.toLowerCase()));
       }
       const blockMap = new Map();
+      // 後ろに並べたロックも最初から候補に反映。カスタム欄には抽選元がない。
+      for (const b of c.blocks) {
+        if (!(b.locked || b.isCustomBlock) || b.enabled === false || b.id === 'negative') continue;
+        for (const seg of splitTags(b.text || '')) reserveTag(bareTag(seg), globalExcluded);
+      }
 
       const newBlocks = c.blocks.map(block => {
-        if (block.locked) {
-          blockMap.set(block.id, { ...block });
+        if (block.locked || block.isCustomBlock) {
+          if (block.enabled !== false && block.id !== 'negative') {
+            blockMap.set(block.id, { ...block, locked: true });
+          }
           return block;
         }
         if (block.id === 'negative') {
@@ -676,7 +714,6 @@ export function weaveRandomCharacter(c, mode) {
           const negBlock  = hasTag(negText, 'nsfw')
             ? { ...block }
             : { ...block, text: appendTag(negText, 'nsfw', block.strength) };
-          blockMap.set(block.id, negBlock);
           return negBlock;
         }
 
@@ -891,6 +928,13 @@ export function weaveRandomCharacter(c, mode) {
 
       // Illust mode: close-up Soft Penalty + 顔隠しペナルティ
       if (mode === 'illust') applyIllustSoftPenalties(blockMap);
+      reconcileGeneratedTags(blockMap, fixedIds);
+
+      // 除外プロンプトと無効な固定欄は正の候補やコンボに混ぜない。
+      // 一時的なカスタム欄のロックもここで戻し、最後の検査は全欄で行う。
+      for (const b of newBlocks) {
+        if (b.isCustomBlock || !blockMap.has(b.id)) blockMap.set(b.id, b);
+      }
 
       // ★一線の関所＝**全レイヤーの後ろ**（ここより後ろにタグを足す処理を置かないこと）
       enforceHardLine(blockMap);

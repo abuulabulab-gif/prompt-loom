@@ -159,6 +159,27 @@ button:disabled { cursor: not-allowed; }
 .loom-output { max-height: 70dvh; box-shadow: 0 -4px 18px rgb(5 12 35 / .12); }
 .loom-output > div:last-child { scrollbar-width: thin; overscroll-behavior: contain; }
 .loom-characters select { max-width: 9rem; }
+.loom-random button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .375rem;
+  min-height: 2rem;
+  padding-inline: .625rem;
+  border-radius: .375rem;
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.loom-random button:first-child { min-width: 6.5rem; }
+.loom-random button:first-child:hover { border-color: rgb(var(--c-purple)); }
+.loom-roll { background: #5741bf; color: white; }
+.loom-roll:hover { background: #45309f; }
+.loom-roll:focus-visible { outline-color: white; outline-offset: -4px; }
+@media (max-width: 599px) {
+  .loom-random { flex: 1 0 100%; }
+  .loom-random button { flex: 1; min-height: 2.5rem; }
+}
 @media (min-width: 900px) {
   .loom-header { gap: .3rem; }
   .loom-header > button, .loom-header > div > button { padding-inline: .375rem; font-family: inherit; }

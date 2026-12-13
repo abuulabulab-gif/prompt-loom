@@ -10,6 +10,40 @@ test.beforeEach(async ({ page, baseURL }) => {
   await start.click();
 });
 
+test('random mode fits the character strip and preserves locked text on reload', async ({ page }) => {
+  const switcher = page.getByRole('button', { name: /生成モードを切り替え/ });
+  const roll = page.getByRole('button', { name: 'おまかせ', exact: true });
+  const style = page.locator('#block-artstyle');
+  await style.locator('textarea').first().fill('watercolor');
+  await style.getByTitle('編集をロック').click();
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.getByRole('button', { name: /▼ 詳細/ }).click();
+  await expect(switcher).toContainText('イラスト');
+  await switcher.click();
+  for (const width of [320, 360, 599, 600, 768, 1280]) {
+    await page.setViewportSize({ width, height: 700 });
+    await expect(switcher).toContainText('キャラ特化');
+    await expect(roll).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const [modeBox, rollBox] = await Promise.all([switcher.boundingBox(), roll.boundingBox()]);
+    expect(modeBox.x + modeBox.width).toBeLessThan(rollBox.x);
+    expect(rollBox.height).toBeGreaterThanOrEqual(32);
+  }
+  page.once('dialog', dialog => dialog.dismiss());
+  await roll.click();
+  const output = page.locator('.loom-output');
+  await expect(output).not.toContainText('solo');
+  page.once('dialog', dialog => dialog.accept());
+  await roll.click();
+  await expect(output).toContainText('solo');
+  await expect(output).toContainText('watercolor');
+  await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
+  await page.reload();
+  await expect(switcher).toContainText('キャラ特化');
+  await expect(output).toContainText('watercolor');
+  await expect(output).toContainText('solo');
+});
+
 test('search opens a block from notes and respects the lock', async ({ page }) => {
   for (const width of [320, 360, 599, 600, 768, 900, 1280]) {
     await page.setViewportSize({ width, height: 720 });

@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.12.2',
+    ja: 'おまかせの生成モードを文字で表示。ロック中の指定を先に反映し、生成後に重複や矛盾するタグを整理します。手入力のカスタム欄を保ち、候補の並び順による抽選の偏りも抑えました。',
+    en: 'Random mode now has a visible label. Generation respects locked tags first, keeps custom blocks, and removes duplicate and conflicting generated tags. Optional categories and parts now shuffle evenly.',
+  },
+  {
     v: 'v2.12.1',
     ja: 'テンプレートの取り消しで別のキャラが書き換わる問題を修正。コピーできないときに案内を表示します。絵文字を含む共有リンクの読み込みと、リンクエラー時の自動保存を修正しました。',
     en: 'Template undo now stays with its character. Clipboard failures are visible. Fixed shared links containing emoji and kept local autosave working when a link fails to load.',
