@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.12.5',
+    ja: '衣装や背景の3案をPCでは横に並べ、スマホでは番号で切り替えて比較できます。ロック中の構図などを保ち、自然文を表示中はその文章をコピーします。',
+    en: 'Compare three variations side by side or switch by number on mobile. Locked blocks stay unchanged, and Copy now uses the visible tags or prose.',
+  },
+  {
     v: 'v2.12.4',
     ja: 'キャラとプリセットの .loom ファイルを取り違えたとき、正しい読み込み先を案内します。プリセットが空のときや壊れているときも、追加する前にお知らせします。',
     en: 'If you pick a character or preset .loom file in the wrong menu, LOOM now points you to the right one. Empty or malformed presets are flagged before import.',

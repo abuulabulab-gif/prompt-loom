@@ -5,7 +5,7 @@ import { resolveMaterialLabel } from '../data/materials.js';
 import { resolveExtraLabel, resolveCatLabel } from '../data/extraTags.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-function getTagLabels(blockText, cats) {
+export function getTagLabels(blockText, cats) {
   const active = splitTags(blockText).map(bareTag).filter(Boolean);
   const allDefs = cats.flatMap(c => c.t);
   // ColorMaker生成タグ（light pink hair等）はresolveColorLabelで日本語変換、それ以外はenをfallback

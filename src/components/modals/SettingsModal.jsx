@@ -73,8 +73,8 @@ const MOBILE_TIPS = (lang) => [
   {
     icon: '🗣️',
     text: lang === 'ja'
-      ? 'バリエーション生成後、各行の🗣/📝ボタンで通常プロンプトと自然文を1行ずつ切り換えられます'
-      : 'After generating variations, tap 🗣/📝 on each row to individually toggle between prompt and natural text format',
+      ? '「3案を比較」では、案ごとにタグと自然文を切り替え、表示した文章をそのままコピーできます。'
+      : 'In Compare variations, switch between Tags and Prose for each option. Copy uses the displayed text.',
   },
   {
     icon: '🎨',
@@ -184,7 +184,7 @@ const GUIDE = (lang) => [
       { icon: '🎨', text: lang === 'ja' ? 'カラーメーカー：髪・前髪・部分カラー（インナー/メッシュ/毛先）・瞳・オッドアイ・衣装・背景の色をビジュアルで選択してタグ自動追加。グラデ・ツートン・スプリット等のカラータイプにも対応。ブロックの🎨ボタンから絞り込み起動も可能' : 'Color Maker: visually pick colors for hair (full/front/partial), eyes, heterochromia, outfits, and background. Supports gradient, two-tone, and split color types. Launch from the block\'s 🎨 button for filtered targets' },
       { icon: '🎯', text: lang === 'ja' ? '特徴メーカー：ほくろ・そばかす・傷跡・眼鏡・サングラス・眼帯・絆創膏・包帯・タトゥーなどの特徴をカテゴリ→パーツ→位置の3ステップで選択してタグ自動追加。ブロックの🎯ボタンからそのブロック向けの特徴に絞り込んで起動も可能' : 'Feature Maker: add moles, freckles, scars, glasses, eyepatch, bandaid, bandage, tattoos, and more. Three-step flow: category → part → position. Launch from a block\'s 🎯 button for block-specific features' },
       { icon: lang === 'ja' ? '📌 プリセット' : '📌 Preset', text: lang === 'ja' ? 'ブロック右上の💾でプリセット保存。衣装・構図を名前付きで保存してワンクリックで切替できる' : '💾 in block header saves named presets. Switch costumes or compositions instantly' },
-      { icon: lang === 'ja' ? '🔀 バリエ' : '🔀 Vary', text: lang === 'ja' ? '「🎲バリエ」で同じキャラの派生プロンプトを3パターン一括生成。各行の🗣/📝ボタンで自然文に切替可能。タグが1つ以上あるときに有効' : '"🎲 Vary" generates 3 derivatives. Toggle 🗣/📝 per row for natural text. Active when at least one tag is set' },
+      { icon: lang === 'ja' ? '3案' : 'Vary', text: lang === 'ja' ? '「3案を作る」（スマホは「3案」）で衣装や背景の違いを比較。ロック中のタグはそのままです。適用後にもう一度開くと元に戻せます。' : 'Choose Variations (Vary on mobile) to compare three outfits and scenes. Locked tags stay the same. Reopen to restore the original.' },
       { icon: 'NAI {}', text: lang === 'ja' ? '【NovelAI選択時のみ】重みの構文が (tag:1.2)→{tag:1.2} 形式に自動変換される。他ツールでは通常の () 形式のまま' : '[NovelAI only] Weight syntax auto-converts from (tag:1.2) to {tag:1.2}. Other tools keep standard () format' },
       { icon: '🔗 LoRA', text: lang === 'ja' ? '【SD/NAI選択時のみ】LoRAをキャラ詳細パネルで設定すると出力に自動付与される。MJ・Flux・DALL-E時は付与されない' : '[SD/NAI only] LoRA set in the character panel auto-appends to output. Not appended for MJ, Flux, or DALL-E' },
       { icon: lang === 'ja' ? '👤 キャラ複製' : '👤 Duplicate', text: lang === 'ja' ? 'キャラを複数登録して⊕複製。🆚比較はキャラが2体以上のときキャラバーのエディタボタン左に表示。🎬キャラ共演は✦ツールメニューから' : 'Multiple characters: ⊕ to duplicate. 🆚 compare appears left of the editor tab when 2+ characters exist. 🎬 Collab is in ✦ Tools' },

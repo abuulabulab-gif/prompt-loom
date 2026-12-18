@@ -22,6 +22,7 @@ import PresetChip from "./components/PresetChip.jsx";
 import BlockCard from "./components/BlockCard.jsx";
 import HistoryModal from "./components/modals/HistoryModal.jsx";
 import ComparePanel from "./components/modals/ComparePanel.jsx";
+import VariationDialog from "./components/modals/VariationDialog.jsx";
 import TemplateModal from "./components/modals/TemplateModal.jsx";
 import ColorPickerModal from "./components/modals/ColorPickerModal.jsx";
 import FeatureMakerModal from "./components/modals/FeatureMakerModal.jsx";
@@ -1049,12 +1050,15 @@ export default function Loom() {
 
   const tool = TOOLS.find(t => t.id === activeTool) || TOOLS[0];
   const suffix = toolSuffixes[activeTool] || '';
-  let finalPosText = posText;
-  if (tool.stripWeights) finalPosText = stripWeights(finalPosText);
-  if (activeTool === 'nai') finalPosText = toNaiWeights(finalPosText);
-  const loraStr = (activeTool === 'sd' || activeTool === 'nai') ? loraString(activeChar?.loras, activeTool) : '';
-  if (loraStr) finalPosText = finalPosText + (finalPosText ? ', ' : '') + loraStr;
-  if (suffix) finalPosText = finalPosText + (finalPosText ? (tool.sep || ', ') : '') + suffix;
+  const formatPositive = text => {
+    if (tool.stripWeights) text = stripWeights(text);
+    if (activeTool === 'nai') text = toNaiWeights(text);
+    const lora = (activeTool === 'sd' || activeTool === 'nai') ? loraString(activeChar?.loras, activeTool) : '';
+    if (lora) text += (text ? ', ' : '') + lora;
+    if (suffix) text += (text ? (tool.sep || ', ') : '') + suffix;
+    return text;
+  };
+  const finalPosText = formatPositive(posText);
 
   const naturalText = naturalLang === 'ja' ? toNaturalJa(blocks) : toNaturalEn(blocks);
   // Reset AI result when source text or language changes
@@ -1461,51 +1465,29 @@ export default function Loom() {
   const balanceBlocks = blocks.filter(b => b.enabled !== false && b.id !== 'negative' && b.text?.trim());
   const totalTags = balanceBlocks.reduce((s, b) => s + countTags(b.text), 0);
 
-  // ── Variation expansion ──
-  const { variations, variationsOpen, setVariationsOpen, varCopied, generateVariations, copyVariation } = useVariations(blocks, tool, randomMode);
-  const [varNatSet, setVarNatSet] = useState(new Set());
-  const toggleVarNat = (i) => setVarNatSet(prev => { const n = new Set(prev); n.has(i) ? n.delete(i) : n.add(i); return n; });
-
-  // ── Variation ⇄ main swap system ──
-  const [varSource, setVarSource] = useState('original');  // 'original' | 'var0' | 'var1' | 'var2'
-  const [varBuffers, setVarBuffers] = useState({});         // { source: { blockId: text } }
-
-  const captureBlockTexts = () => blocks.reduce((acc, b) => ({ ...acc, [b.id]: b.text }), {});
-
-  const startVariations = () => {
-    if (!posText) return;
-    setVarBuffers({ original: captureBlockTexts() });
-    setVarSource('original');
-    generateVariations();
-    setVarNatSet(new Set());
+  const variations = useVariations(blocks, activeCharId, randomMode);
+  const showVariations = () => {
+    if (!variations.available || (!posText && !variations.current)) {
+      alert(lang === 'ja' ? 'タグを追加し、衣装・構図・背景などのロックを外してからお試しください。' : 'Add a tag and unlock an outfit, composition or background block first.');
+      return;
+    }
+    variations.show();
   };
-
-  const applyVariation = (varIdx) => {
-    const sourceKey = `var${varIdx}`;
-    const buf = varBuffers[sourceKey];
-    const targetVarBlocks = variations[varIdx]?.blocks ?? [];
-    setVarBuffers(prev => ({ ...prev, [varSource]: captureBlockTexts() }));
-    setCharacters(prev => prev.map(c => {
-      if (c.id !== activeCharId) return c;
-      return { ...c, blocks: c.blocks.map(b => {
-        const text = buf?.[b.id] ?? (targetVarBlocks.find(vb => vb.id === b.id)?.text ?? b.text);
-        return { ...b, text };
-      })};
-    }));
-    setVarSource(sourceKey);
+  const chooseVariation = index => {
+    updateChar(activeCharId, { blocks: variations.select(index) });
+    setMainTab('editor');
+    setOutputTab('positive');
+    setOutputExpanded(true);
   };
-
-  const restoreOriginal = () => {
-    if (varSource === 'original') return;
-    const buf = varBuffers.original;
-    if (!buf) return;
-    setVarBuffers(prev => ({ ...prev, [varSource]: captureBlockTexts() }));
-    setCharacters(prev => prev.map(c => {
-      if (c.id !== activeCharId) return c;
-      return { ...c, blocks: c.blocks.map(b => ({ ...b, text: buf[b.id] ?? b.text })) };
-    }));
-    setVarSource('original');
-  };
+  const variationButton = (
+    <button onClick={showVariations} aria-haspopup="dialog"
+      title={lang === 'ja' ? 'バリエーションを3案比較' : 'Compare 3 variations'}
+      className="rounded-md border border-accent/40 text-accent bg-tint-accent px-2 min-h-8 text-xs font-semibold shrink-0 ml-auto hover:border-accent">
+      {isMobile ? (lang === 'ja' ? '3案' : 'Vary') : lang === 'ja'
+        ? (variations.current ? '3案を見る' : '3案を作る')
+        : (variations.current ? 'Compare' : 'Variations')}
+    </button>
+  );
 
   // 出力欄を畳んでも全形式を選べるよう、端末の選択リストを使う。
   const toolPicker = (
@@ -1536,7 +1518,7 @@ export default function Loom() {
     { id: 'enable-all', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '✓', label: 'Enable all blocks', labelJa: '全ブロックを有効化', action: () => setCharacters(prev => prev.map(c => c.id === activeCharId ? { ...c, blocks: c.blocks.map(b => ({ ...b, enabled: true })) } : c)) },
     { id: 'disable-all', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '✗', label: 'Disable all blocks', labelJa: '全ブロックを無効化', action: () => setCharacters(prev => prev.map(c => c.id === activeCharId ? { ...c, blocks: c.blocks.map(b => b.id === 'negative' ? b : { ...b, enabled: false }) } : c)) },
     { id: 'random-char', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '🎲', label: 'Random character (all blocks)', labelJa: 'おまかせランダム生成（全ブロック）', action: generateRandomChar },
-    { id: 'variations', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '✦', label: 'Generate variations', labelJa: 'バリエーション生成', description: lang === 'ja' ? '衣装・背景を3パターン振り直す' : 'Reroll outfit & scene (3 variants)', action: () => { generateVariations(); setOutputExpanded(true); } },
+    { id: 'variations', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '✦', label: 'Compare variations', labelJa: 'バリエーションを3案比較', description: lang === 'ja' ? '衣装・背景の3案を作成・比較' : 'Create and compare 3 outfits and scenes', action: showVariations },
     { id: 'addchar', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '👤', label: 'Add character', labelJa: '新キャラクターを追加', action: addCharacter },
     { id: 'dupchar', group: lang === 'ja' ? 'アクション' : 'Actions', icon: '⊕', label: 'Duplicate current character', labelJa: 'キャラクターを複製', action: () => duplicateCharacter(activeCharId) },
     // Panels
@@ -2749,6 +2731,7 @@ export default function Loom() {
                     )}
                   </>
                 )}
+                {variationButton}
               </div>
               {/* Mobile Row 2: Action buttons — PC order: ▼ 📸 ✏️ 🗑 | flex-1 | token | COPY */}
               <div className={`flex-shrink-0 flex flex-wrap items-center gap-[0.3125rem] ${outputExpanded ? 'mb-1.5' : 'mb-0'}`}>
@@ -2862,12 +2845,7 @@ export default function Loom() {
                 )}
                 <div className="ml-auto flex gap-1.5">
                 {/* バリエ + 解析 */}
-                <button onClick={startVariations} disabled={!posText}
-                  title={lang === 'ja' ? 'バリエーションを3種類生成' : 'Generate 3 variations'}
-                  style={{ background: variationsOpen ? 'rgb(var(--tint-accent))' : 'none', border: `1px solid ${variationsOpen ? 'rgb(var(--c-blue) / 0.5)' : 'rgb(var(--dim))'}`, color: variationsOpen ? 'rgb(var(--c-blue-s))' : 'rgb(var(--muted))' }}
-                  className="rounded-md px-[0.5625rem] py-1 text-[0.6875rem] cursor-pointer disabled:cursor-default font-mono flex-shrink-0">
-                  🔀 {lang === 'ja' ? 'バリエ' : 'Vary'}
-                </button>
+                {variationButton}
                 <button onClick={() => { setAnalyzeOpen(p => { if (p) setAnalyzeText(''); return !p; }); setOutputExpanded(true); }}
                   title={lang === 'ja' ? 'プロンプト逆解析 — 貼り付けたプロンプトのタグをハイライト (A)' : 'Analyze prompt — highlight matching tags (A)'}
                   style={{ background: analyzeOpen ? 'rgb(var(--c-teal) / 0.13)' : 'none', border: `1px solid ${analyzeOpen ? 'rgb(var(--c-teal) / 0.4)' : 'rgb(var(--dim))'}`, color: analyzeOpen ? 'rgb(var(--c-teal))' : 'rgb(var(--muted))' }}
@@ -3120,74 +3098,6 @@ export default function Loom() {
               ))}
             </div>
           )}
-          {/* Variation panel */}
-          {outputExpanded && variationsOpen && variations.length > 0 && outputTab === 'positive' && (
-            <div className="flex-shrink-0 mb-1.5 bg-bg border border-linebright rounded-lg overflow-hidden">
-              <div className="flex items-center justify-between px-3 py-1.5 border-b border-line">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[0.625rem] font-mono text-muted">🔀 {lang === 'ja' ? `バリエーション (${variations.length}種)` : `Variations (${variations.length})`}</span>
-                  {/* Source indicator */}
-                  <span className="text-[0.5625rem] font-mono px-[0.3125rem] py-[0.0625rem] rounded-[0.1875rem]"
-                    style={varSource === 'original'
-                      ? { background: 'rgb(var(--surface-alt))', color: 'rgb(var(--muted))' }
-                      : { background: 'rgb(var(--c-blue) / 0.15)', color: 'rgb(var(--c-blue))' }}>
-                    {varSource === 'original' ? `🏠 ${lang === 'ja' ? 'オリジナル' : 'Original'}` : `🎲${parseInt(varSource.slice(3)) + 1} ${lang === 'ja' ? '編集中' : 'Editing'}`}
-                  </span>
-                </div>
-                <div className="flex gap-1.5 items-center">
-                  {varSource !== 'original' && varBuffers.original && (
-                    <button onClick={restoreOriginal}
-                      className="text-[0.5625rem] font-mono cursor-pointer border border-dim rounded px-1.5 py-[0.0625rem] text-muted">
-                      🏠 {lang === 'ja' ? '戻す' : 'Restore'}
-                    </button>
-                  )}
-                  <button onClick={startVariations} className="text-accent text-[0.625rem] font-mono cursor-pointer border border-[#4a6fff50] rounded px-[0.4375rem] py-[0.0625rem]">↻ {lang === 'ja' ? '再生成' : 'Re-roll'}</button>
-                  <button onClick={() => setVariationsOpen(false)} className="text-muted text-[0.625rem] cursor-pointer">✕</button>
-                </div>
-              </div>
-              <div className="divide-y divide-line max-h-[15rem] overflow-y-auto">
-                {variations.map((v, i) => {
-                  const isNat = varNatSet.has(i);
-                  const natText = naturalLang === 'ja' ? toNaturalJa(v.blocks) : toNaturalEn(v.blocks);
-                  const natColor = theme === 'dark' ? '#34d399' : '#0a7a4a';
-                  const isActive = varSource === `var${i}`;
-                  return (
-                    <div key={i} className="flex gap-2 items-start px-3 py-[0.4375rem]"
-                      style={isActive ? { background: 'rgb(var(--c-blue) / 0.06)' } : undefined}>
-                      <span className="text-muted text-[0.625rem] font-mono font-semibold flex-shrink-0 mt-0.5">{i + 1}</span>
-                      <span className={`text-[0.6875rem] flex-1 break-words leading-[1.6] select-all ${isNat ? 'font-sans' : 'font-mono break-all text-prompt'}`}
-                        style={isNat ? { color: natColor } : undefined}>
-                        {isNat ? natText : v.prompt}
-                      </span>
-                      <div className="flex gap-[0.3125rem] flex-shrink-0 items-center">
-                        {/* Apply to main */}
-                        <button onClick={() => applyVariation(i)}
-                          className="rounded px-1.5 py-0.5 text-[0.5625rem] font-mono cursor-pointer border"
-                          style={isActive
-                            ? { background: 'rgb(var(--c-blue) / 0.15)', borderColor: 'rgb(var(--c-blue) / 0.5)', color: 'rgb(var(--c-blue))' }
-                            : { background: 'transparent', borderColor: 'rgb(var(--dim))', color: 'rgb(var(--muted))' }}>
-                          {isActive ? (lang === 'ja' ? '✏️ 編集中' : '✏️ Editing') : (lang === 'ja' ? '→ 適用' : '→ Apply')}
-                        </button>
-                        <button onClick={() => toggleVarNat(i)}
-                          className="rounded px-1.5 py-0.5 text-[0.5625rem] font-mono cursor-pointer border"
-                          style={isNat
-                            ? { background: natColor + '20', borderColor: natColor + '60', color: natColor }
-                            : { background: 'transparent', borderColor: 'rgb(var(--dim))', color: 'rgb(var(--muted))' }}>
-                          {isNat ? '📝' : '🗣'}
-                        </button>
-                        <button onClick={() => copyVariation(v.prompt, i)}
-                          style={{ background: varCopied === i ? goodColor + '20' : 'linear-gradient(135deg,#4a6fff,#8a4fff)', color: varCopied === i ? goodColor : 'white' }}
-                          className="rounded-[0.3125rem] px-2 py-0.5 text-[0.625rem] font-bold cursor-pointer border-none">
-                          {varCopied === i ? '✓' : '📋'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           {outputExpanded && aiError && outputTab === 'natural' && (
             <div className="flex-shrink-0 mb-[0.3125rem] px-2.5 py-1.5 rounded-[0.4375rem] text-[0.6875rem] font-mono text-red-400 bg-red-400/10 border border-red-400/30">
               ⚠ {aiError}
@@ -3215,6 +3125,8 @@ export default function Loom() {
       </div>}
 
       {/* ── MODALS ── */}
+      {variations.current?.open && <VariationDialog variations={variations} choose={chooseVariation}
+        lang={lang} naturalLang={naturalLang} format={formatPositive} charName={activeChar?.name} />}
       {charListOpen && <CharListModal open={charListOpen} onClose={() => setCharListOpen(false)} characters={characters} activeCharId={activeCharId} lang={lang} onSelect={id => { setActiveCharId(id); setCharPanelOpen(true); scrollCharBarToActive(id); }} onReorder={handleCharReorder} />}
       {libraryOpen && <LibraryModal characters={characters} activeCharId={activeCharId} lang={lang} onClose={() => setLibraryOpen(false)}
         onActivate={id => { setActiveCharId(id); setCharPanelOpen(true); }}

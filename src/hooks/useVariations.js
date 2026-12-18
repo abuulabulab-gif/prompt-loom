@@ -1,11 +1,8 @@
 import { useState } from "react";
-import { splitTags, bareTag, appendTag, removeTag, hasTag, stripWeights, OPTIONAL_CAT_NAMES, RARE_OPT_CAT_NAMES, BLOCK_RANDOM_RULES, TIER3_TAGS, RANDOM_EXCLUDE_TAGS, RANDOM_EXCLUSION_RULES, RANDOM_COMBO_RULES, WEAPON_TAGS, WEAPON_PICK_PROB, HAND_POSE_TAGS } from "../data/constants.js";
+import { splitTags, bareTag, appendTag, removeTag, hasTag, OPTIONAL_CAT_NAMES, RARE_OPT_CAT_NAMES, BLOCK_RANDOM_RULES, TIER3_TAGS, RANDOM_EXCLUDE_TAGS, RANDOM_EXCLUSION_RULES, RANDOM_COMBO_RULES, WEAPON_TAGS, WEAPON_PICK_PROB, HAND_POSE_TAGS } from "../data/constants.js";
 import { CONFLICT_MAP } from "../data/conflicts.js";
 import { applyMaterialMakerLayer } from "../data/materials.js";
 import { applyOutfitStackPenalty, applyColorMakerLayer, applyFeatureMakerLayer, applyAtmosphereLayer } from "../utils/randomLayers.js";
-
-// Blocks whose content is fixed across all variations (character identity)
-const VAR_FIXED_BLOCKS = new Set(['quality', 'artstyle', 'attribute', 'face', 'body', 'negative']);
 
 // Reroll blocks in sequential exclusion order (outfit picks constrain feature, etc.)
 const VAR_REROLL_ORDER = ['outfit', 'outfit_detail', 'effect', 'composition', 'background', 'lighting'];
@@ -119,23 +116,25 @@ function applyVariationCombos(rerolledMap, fixedTags = []) {
 
 const CHARDESIGN_SKIP_REROLL = new Set(['effect', 'lighting']);
 
-export function useVariations(blocks, tool, mode = 'illust') {
-  const [variations, setVariations] = useState([]);
-  const [variationsOpen, setVariationsOpen] = useState(false);
-  const [varCopied, setVarCopied] = useState(null);
+// Only store the fields that can change. Preview, apply and restore all honor today's locks.
+export function useVariations(blocks, charId, mode) {
+  const [batch, setBatch] = useState(null);
+  const current = batch?.charId === charId && batch.mode === mode ? batch : null;
+  const canVary = b => b.enabled !== false && !b.locked && b.cats?.length &&
+    VAR_REROLL_ORDER.includes(b.id) && !(mode === 'chardesign' && CHARDESIGN_SKIP_REROLL.has(b.id));
+  const variable = blocks.filter(canVary);
+  const capture = () => Object.fromEntries(variable.map(b => [b.id, b.text]));
 
-  const generateVariations = () => {
+  const generate = () => {
     const variants = [];
-
-    // Collect all fixed-block tags once (shared across all 3 variations)
     const fixedTags = [];
-    for (const block of blocks.filter(b => b.enabled !== false && VAR_FIXED_BLOCKS.has(b.id))) {
+    for (const block of blocks.filter(b => b.enabled !== false && b.id !== 'negative' && !canVary(b))) {
       splitTags(block.text || '').forEach(seg => fixedTags.push(bareTag(seg).toLowerCase()));
     }
 
     for (let v = 0; v < 3; v++) {
       // Initialize sequential excluded from all fixed-block tags
-      const sequentialExcluded = new Set();
+      const sequentialExcluded = new Set(fixedTags);
       for (const tag of fixedTags) {
         const excl = RANDOM_EXCLUSION_RULES.get(tag);
         if (excl) excl.forEach(e => sequentialExcluded.add(e.toLowerCase()));
@@ -144,31 +143,9 @@ export function useVariations(blocks, tool, mode = 'illust') {
       }
 
       const rerolledMap = {};
-      const blockById = new Map(
-        blocks.filter(b => b.enabled !== false && b.id !== 'negative').map(b => [b.id, b])
-      );
-
-      // Process reroll blocks in sequential order so each block's exclusions carry forward
-      const rerollOrder = mode === 'chardesign'
-        ? VAR_REROLL_ORDER.filter(id => !CHARDESIGN_SKIP_REROLL.has(id))
-        : VAR_REROLL_ORDER;
-      for (const rerollId of rerollOrder) {
-        const block = blockById.get(rerollId);
-        if (!block || !block.cats?.length) continue;
-        rerolledMap[rerollId] = pickForBlock(block, sequentialExcluded);
-      }
-
-      // Build varBlocks preserving original block order
-      const varBlocks = [];
-      for (const block of blocks.filter(b => b.enabled !== false && b.id !== 'negative')) {
-        if (VAR_FIXED_BLOCKS.has(block.id)) {
-          varBlocks.push({ ...block });
-        } else if (rerolledMap[block.id] !== undefined) {
-          varBlocks.push({ ...block, text: rerolledMap[block.id] });
-        } else {
-          // Custom blocks: keep as-is
-          varBlocks.push({ ...block });
-        }
+      for (const id of VAR_REROLL_ORDER) {
+        const block = variable.find(b => b.id === id);
+        if (block) rerolledMap[id] = pickForBlock(block, sequentialExcluded);
       }
 
       // Apply cross-block combo rules (fixedTags lets species from attribute trigger combos)
@@ -181,37 +158,37 @@ export function useVariations(blocks, tool, mode = 'illust') {
         if (rerolledMap['lighting'] !== undefined) rerolledMap['lighting'] = '';
       }
 
-      for (const b of varBlocks) {
-        if (rerolledMap[b.id] !== undefined) b.text = rerolledMap[b.id];
-      }
-
-      // 自動付与レイヤー（全ランダムと同じセット、bodyFocusは体型固定のためスキップ）
-      const varBlockMap = new Map(varBlocks.map(b => [b.id, b]));
+      const varBlockMap = new Map(variable.map(b => [b.id, { ...b, text: rerolledMap[b.id] }]));
       applyOutfitStackPenalty(varBlockMap);
       applyColorMakerLayer(varBlockMap, mode);
       applyMaterialMakerLayer(varBlockMap, mode);
       applyFeatureMakerLayer(varBlockMap);
       applyAtmosphereLayer(varBlockMap, mode);
-      for (const b of varBlocks) {
-        if (varBlockMap.has(b.id)) b.text = varBlockMap.get(b.id).text;
-      }
-
-      const parts = varBlocks
-        .filter(b => b.text?.trim())
-        .map(b => b.text.trim());
-      const prompt = tool.stripWeights ? stripWeights(parts.join(', ')) : parts.join(', ');
-      variants.push({ prompt, blocks: varBlocks });
+      variants.push(Object.fromEntries([...varBlockMap].map(([id, block]) => [id, block.text])));
     }
 
-    setVariations(variants);
-    setVariationsOpen(true);
+    setBatch({ charId, mode, variants, original: capture(), active: null, open: true });
   };
 
-  const copyVariation = (text, idx) => {
-    navigator.clipboard.writeText(text).then(() => {
-      setVarCopied(idx); setTimeout(() => setVarCopied(null), 1800);
+  const preview = index => {
+    if (!current || index === current.active) return blocks;
+    const patch = index === null ? current.original : current.variants[index];
+    return blocks.map(b => canVary(b) && patch[b.id] !== undefined ? { ...b, text: patch[b.id] } : b);
+  };
+
+  const select = index => {
+    const { active, variants, original } = current;
+    const saved = capture();
+    setBatch({ ...current, active: index, open: false,
+      original: active === null ? saved : original,
+      variants: variants.map((v, i) => i === active ? saved : v),
     });
+    return preview(index);
   };
 
-  return { variations, variationsOpen, setVariationsOpen, varCopied, generateVariations, copyVariation };
+  return {
+    available: variable.length > 0, current, generate, select, preview,
+    show: () => current ? setBatch({ ...current, open: true }) : generate(),
+    close: () => setBatch({ ...current, open: false }),
+  };
 }

@@ -48,6 +48,62 @@ test('random mode fits the character strip and preserves locked text on reload',
   await expect(output).toContainText('solo');
 });
 
+test('three variations fit, keep locks, and restore only their own character', async ({ page }) => {
+  const composition = page.locator('#block-composition');
+  await composition.locator('textarea').first().fill('portrait');
+  await composition.getByTitle('編集をロック').click();
+  const open = page.getByTitle('バリエーションを3案比較');
+  await page.locator('.loom-output').getByRole('button', { name: /ネガティブ/ }).click();
+  await page.getByTitle('出力エリアを折りたたむ/展開').click();
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: '3案を比較' });
+  const apply = dialog.getByRole('button', { name: /案.*を適用/ });
+  await expect(apply).toHaveCount(3);
+  for (const button of await apply.all()) await expect(button).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('article').first()).toContainText('portrait');
+  await apply.first().click();
+  await expect(composition.locator('textarea').first()).toHaveValue('portrait');
+  await expect(page.locator('.loom-output')).toContainText('portrait');
+  const outfit = page.locator('#block-outfit textarea').first();
+  await outfit.fill('edited coat');
+  await open.click();
+  await expect(dialog.getByRole('article').first()).toContainText('edited coat');
+  await dialog.getByRole('button', { name: '元に戻す' }).click();
+  await expect(outfit).toHaveValue('');
+  await open.click();
+  await apply.first().click();
+  await expect(outfit).toHaveValue('edited coat');
+  await page.getByRole('button', { name: /新キャラ/ }).click();
+  await open.click();
+  await expect(dialog).not.toContainText('edited coat');
+  await expect(dialog.getByRole('button', { name: '元に戻す' })).toHaveCount(0);
+});
+
+test('variation copy follows the visible text and can retry on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  const open = page.getByTitle('バリエーションを3案比較');
+  await expect(open).toBeInViewport({ ratio: 1 });
+  await open.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: '案 3', exact: true }).click();
+  const card = dialog.getByRole('article');
+  await card.getByRole('button', { name: '自然文' }).click();
+  const preview = await card.locator('p').innerText();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: async () => { throw new Error('denied'); } },
+  }));
+  const copy = card.getByRole('button', { name: 'コピー' });
+  await expect(copy).toBeInViewport({ ratio: 1 });
+  await copy.click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copiedText = text; }; });
+  await copy.click();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  expect(await page.evaluate(() => window.copiedText)).toBe(preview);
+  await page.keyboard.press('Escape');
+  await expect(open).toBeFocused();
+});
+
 test('search opens a block from notes and respects the lock', async ({ page }) => {
   for (const width of [320, 360, 599, 600, 768, 900, 1280]) {
     await page.setViewportSize({ width, height: 720 });
