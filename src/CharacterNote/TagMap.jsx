@@ -1,47 +1,26 @@
 import { useState, useMemo } from "react";
-import { uid, appendTag, hasTag, splitTags } from "../data/constants.js";
+import { uid } from "../data/constants.js";
+import { destinationId, noteBlocks, insertNoteTags } from "./noteBlocks.js";
 
-const BLOCK_OPTIONS = [
-  { id: 'face',        ja: '顔・髪',       en: 'Face / Hair' },
-  { id: 'attribute',   ja: '属性',         en: 'Attribute' },
-  { id: 'body',        ja: '体型',         en: 'Body' },
-  { id: 'outfit',      ja: '衣装',         en: 'Outfit' },
-  { id: 'feature',     ja: '特徴',         en: 'Feature' },
-  { id: 'effect',      ja: 'エフェクト',   en: 'Effect' },
-  { id: 'artstyle',    ja: 'アートスタイル', en: 'Art Style' },
-  { id: 'composition', ja: '構図',         en: 'Composition' },
-  { id: 'background',  ja: '背景',         en: 'Background' },
-  { id: 'lighting',    ja: 'ライティング', en: 'Lighting' },
-  { id: 'quality',     ja: '品質',         en: 'Quality' },
-  { id: 'negative',    ja: 'ネガティブ',   en: 'Negative' },
-];
-
-export default function TagMap({ char, lang, onUpdate, blocks }) {
-  const tagMap = char.tagMap || [];
-  const [adding, setAdding] = useState(false);
-  const [newLabel, setNewLabel] = useState('');
-  const [newPrompt, setNewPrompt] = useState('');
-  const [newBlock, setNewBlock] = useState('face');
-  const [newNotes, setNewNotes] = useState('');
+export default function TagMap({ char, lang, onUpdate, blocks, draft, setDraft }) {
+  const tagMap = (char.tagMap || []).map(row => row.targetBlock === 'feature'
+    ? { ...row, targetBlock: destinationId(row.targetBlock) } : row);
+  const [copyNotice, setCopyNotice] = useState('');
   const [insertedRow, setInsertedRow] = useState(null);
+  const [lastBlock, setLastBlock] = useState('face');
+  const toggleForm = () => setDraft(draft ? null : { label: '', promptTags: '', targetBlock: lastBlock, notes: '' });
 
-  // Merge char.blocks with static BLOCK_OPTIONS (char.blocks take priority, custom blocks appended)
-  const blockOptions = useMemo(() => {
-    const charBlocks = blocks || [];
-    const charIds = new Set(charBlocks.map(b => b.id));
-    const result = charBlocks.map(b => ({ id: b.id, ja: b.name || b.nameEn || b.id, en: b.nameEn || b.name || b.id }));
-    BLOCK_OPTIONS.forEach(opt => { if (!charIds.has(opt.id)) result.push(opt); });
-    return result;
-  }, [blocks]);
+  const blockOptions = useMemo(() => noteBlocks(blocks), [blocks]);
 
   const charBlockIds = useMemo(() => new Set((blocks || []).map(b => b.id)), [blocks]);
 
   const addRow = () => {
-    if (!newLabel.trim()) return;
+    if (!draft.label.trim()) return;
     if (tagMap.length >= 200) { alert(lang === 'ja' ? 'タグ対応表は最大200件まで登録できます' : 'Tag Map limit: 200 rows'); return; }
-    onUpdate({ tagMap: [...tagMap, { id: uid(), label: newLabel.trim(), promptTags: newPrompt.trim(), targetBlock: newBlock, notes: newNotes.trim(), pinned: false }] });
-    setNewLabel(''); setNewPrompt(''); setNewNotes('');
-    setAdding(false);
+    const { label, promptTags, targetBlock, notes } = draft;
+    onUpdate({ tagMap: [...tagMap, { id: uid(), label: label.trim(), promptTags: promptTags.trim(), targetBlock, notes: notes.trim(), pinned: false }] });
+    setLastBlock(targetBlock);
+    setDraft(null);
   };
 
   const deleteRow = id => {
@@ -51,30 +30,29 @@ export default function TagMap({ char, lang, onUpdate, blocks }) {
 
   const updateRow = (id, upd) => onUpdate({ tagMap: tagMap.map(r => r.id === id ? { ...r, ...upd } : r) });
 
-  const copyTags = row => {
-    navigator.clipboard.writeText(row.promptTags);
+  const copyTags = async row => {
+    try {
+      await navigator.clipboard.writeText(row.promptTags);
+      setCopyNotice(lang === 'ja' ? 'タグをコピーしました' : 'Tags copied');
+    } catch {
+      setCopyNotice(lang === 'ja' ? 'コピーできませんでした。タグ欄を選択してコピーしてください。' : 'Copy failed. Select and copy the tag field.');
+    }
   };
 
   const insertToBlock = row => {
-    const tags = splitTags(row.promptTags);
-    if (tags.length === 0) return;
-    const blocks = char.blocks || [];
-    const target = blocks.find(b => b.id === row.targetBlock);
-    if (!target) return;
-    if (target.locked) {
-      window.alert(lang === 'ja' ? 'エディタでブロックのロックを解除してください。' : 'Unlock this block in the editor first.');
-      return;
-    }
-    let text = target.text;
-    for (const tag of tags) {
-      if (!hasTag(text, tag)) text = appendTag(text, tag, target.strength || '1.0');
-    }
-    onUpdate({ blocks: blocks.map(b => b.id === row.targetBlock ? { ...b, text } : b) });
+    if (!insertNoteTags(blocks, row.targetBlock, row.promptTags, onUpdate, lang)) return;
     setInsertedRow(row.id);
     setTimeout(() => setInsertedRow(null), 1500);
   };
 
   const sorted = [...tagMap.filter(r => r.pinned), ...tagMap.filter(r => !r.pinned)];
+  const fields = lang === 'ja'
+    ? ['設定', 'プロンプトタグ', 'ブロック', '備考']
+    : ['Setting', 'Prompt tags', 'Block', 'Notes'];
+  const cell = 'py-1 pr-2 max-[599px]:col-span-2 max-[599px]:flex max-[599px]:items-center max-[599px]:pr-0';
+  const caption = 'min-[600px]:hidden w-[6.25rem] shrink-0 text-xs text-muted';
+  const input = 'w-full min-w-0 bg-transparent border-none rounded font-mono text-xs max-[599px]:bg-bg max-[599px]:px-2 max-[599px]:min-h-9';
+  const action = 'min-w-8 min-h-8 max-[599px]:min-w-10 max-[599px]:min-h-10 rounded border border-dim bg-transparent text-sm text-muted';
 
   const blockLabel = id => {
     const b = blockOptions.find(b => b.id === id);
@@ -87,26 +65,26 @@ export default function TagMap({ char, lang, onUpdate, blocks }) {
         <span className="text-fg text-xs font-bold">🔗 {lang === 'ja' ? 'タグ対応表' : 'Tag Map'}</span>
         <span className="text-muted text-[0.625rem] font-mono font-semibold">{tagMap.length}{lang === 'ja' ? '件' : ' rows'}</span>
         <div className="flex-1" />
-        <button onClick={() => setAdding(a => !a)}
-          style={adding ? { background: char.color + '22', borderColor: char.color, color: char.color } : undefined}
-          className={`rounded-md px-2.5 py-1 text-[0.625rem] font-mono cursor-pointer border ${adding ? 'font-bold' : 'border-dim text-muted'}`}>
-          {adding ? `✕ ${lang === 'ja' ? 'キャンセル' : 'Cancel'}` : `＋ ${lang === 'ja' ? '行を追加' : 'Add row'}`}
+        <button onClick={toggleForm} aria-expanded={!!draft}
+          style={draft ? { background: char.color + '22', borderColor: char.color, color: char.color } : undefined}
+          className={`rounded-md px-2.5 py-1 text-[0.625rem] font-mono cursor-pointer border ${draft ? 'font-bold' : 'border-dim text-muted'}`}>
+          {draft ? `✕ ${lang === 'ja' ? 'キャンセル' : 'Cancel'}` : `＋ ${lang === 'ja' ? '行を追加' : 'Add row'}`}
         </button>
       </div>
-
+      {copyNotice && <p role="status" className="mb-2 text-sm text-fg">{copyNotice}</p>}
       {/* Add form */}
-      {adding && (
+      {draft && (
         <div className="mb-3 p-3 bg-bg border rounded-lg" style={{ borderColor: char.color + '40' }}>
           <div className="grid grid-cols-2 gap-2 mb-[0.4375rem]">
             <div>
               <div className="text-muted text-[0.625rem] font-mono font-semibold mb-[0.1875rem]">{lang === 'ja' ? '設定（日本語）' : 'Setting label'}</div>
-              <input value={newLabel} onChange={e => setNewLabel(e.target.value)}
+              <input value={draft.label} onChange={e => setDraft({ ...draft, label: e.target.value })}
                 placeholder={lang === 'ja' ? '例: 銀黒の長髪' : 'e.g. silver black hair'}
                 className="w-full bg-surface border border-line rounded-[0.3125rem] text-[0.6875rem] px-[0.4375rem] py-[0.3125rem] font-mono text-fg outline-none" />
             </div>
             <div>
               <div className="text-muted text-[0.625rem] font-mono font-semibold mb-[0.1875rem]">{lang === 'ja' ? 'プロンプトタグ' : 'Prompt tags'}</div>
-              <input value={newPrompt} onChange={e => setNewPrompt(e.target.value)}
+              <input value={draft.promptTags} onChange={e => setDraft({ ...draft, promptTags: e.target.value })}
                 placeholder="silver hair, long hair"
                 className="w-full bg-surface border border-line rounded-[0.3125rem] text-[0.6875rem] px-[0.4375rem] py-[0.3125rem] font-mono text-fg outline-none" />
             </div>
@@ -114,14 +92,14 @@ export default function TagMap({ char, lang, onUpdate, blocks }) {
           <div className="grid grid-cols-2 gap-2 mb-[0.5625rem]">
             <div>
               <div className="text-muted text-[0.625rem] font-mono font-semibold mb-[0.1875rem]">{lang === 'ja' ? '対象ブロック' : 'Target block'}</div>
-              <select value={newBlock} onChange={e => setNewBlock(e.target.value)}
+              <select value={draft.targetBlock} onChange={e => setDraft({ ...draft, targetBlock: e.target.value })}
                 className="w-full bg-surface border border-line rounded-[0.3125rem] text-[0.6875rem] px-[0.4375rem] py-[0.3125rem] font-mono text-fg outline-none cursor-pointer">
                 {blockOptions.map(b => <option key={b.id} value={b.id}>{lang === 'ja' ? b.ja : b.en}</option>)}
               </select>
             </div>
             <div>
               <div className="text-muted text-[0.625rem] font-mono font-semibold mb-[0.1875rem]">{lang === 'ja' ? '備考' : 'Notes'}</div>
-              <input value={newNotes} onChange={e => setNewNotes(e.target.value)} placeholder="—"
+              <input value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} placeholder="—"
                 className="w-full bg-surface border border-line rounded-[0.3125rem] text-[0.6875rem] px-[0.4375rem] py-[0.3125rem] font-mono text-fg outline-none" />
             </div>
           </div>
@@ -146,67 +124,72 @@ export default function TagMap({ char, lang, onUpdate, blocks }) {
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
+          <table className="w-full max-[599px]:block">
+            <thead className="max-[599px]:sr-only">
               <tr className="border-b border-line text-muted text-[0.625rem] font-mono font-bold uppercase tracking-[0.07em]">
-                <th className="text-left pb-1.5 w-5" />
-                <th className="text-left pb-1.5 pr-2.5 min-w-[6.875rem]">{lang === 'ja' ? '設定' : 'Setting'}</th>
-                <th className="text-left pb-1.5 pr-2.5 min-w-[10rem]">{lang === 'ja' ? 'プロンプトタグ' : 'Prompt tags'}</th>
-                <th className="text-left pb-1.5 pr-2.5 min-w-[4.375rem]">{lang === 'ja' ? 'ブロック' : 'Block'}</th>
-                <th className="text-left pb-1.5 pr-2.5">{lang === 'ja' ? '備考' : 'Notes'}</th>
+                <th className="w-9" />
+                {fields.map(field => <th key={field} className="text-left pb-1.5 pr-2">{field}</th>)}
                 <th className="pb-1.5 w-[3.75rem]" />
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-[599px]:block">
               {sorted.map(row => (
-                <tr key={row.id} className="border-b border-line/40 group hover:bg-surfalt/50 transition-colors">
-                  <td className="py-[0.3125rem] pr-1">
+                <tr key={row.id} className="border-b border-line hover:bg-surfalt/50 max-[599px]:grid max-[599px]:grid-cols-[auto_minmax(0,1fr)] max-[599px]:mb-3 max-[599px]:rounded-lg max-[599px]:bg-surface max-[599px]:p-2">
+                  <td className="py-1 pr-1">
                     <button onClick={() => updateRow(row.id, { pinned: !row.pinned })}
-                      className={`bg-transparent border-none cursor-pointer text-[0.6875rem] transition-opacity ${row.pinned ? 'text-warn' : 'text-dim opacity-0 group-hover:opacity-100'}`}>
-                      ★
+                      aria-pressed={!!row.pinned} aria-label={lang === 'ja' ? 'ピン固定' : 'Pin row'}
+                      className="min-w-8 min-h-8 max-[599px]:min-w-10 max-[599px]:min-h-10 text-lg text-muted aria-pressed:text-warn">
+                      {row.pinned ? '★' : '☆'}
                     </button>
                   </td>
-                  <td className="py-[0.3125rem] pr-2.5">
-                    <input value={row.label} onChange={e => updateRow(row.id, { label: e.target.value })}
-                      className="bg-transparent border-none outline-none text-fg text-[0.6875rem] font-mono w-full" />
+                  <td className={cell}>
+                    <span className={caption}>{fields[0]}</span>
+                    <input aria-label={fields[0]} value={row.label} onChange={e => updateRow(row.id, { label: e.target.value })}
+                      className={`${input} text-fg`} />
                   </td>
-                  <td className="py-[0.3125rem] pr-2.5">
-                    <input value={row.promptTags} onChange={e => updateRow(row.id, { promptTags: e.target.value })}
-                      className="bg-transparent border-none outline-none text-prompt text-[0.6875rem] font-mono w-full" />
+                  <td className={cell}>
+                    <span className={caption}>{fields[1]}</span>
+                    <input aria-label={fields[1]} value={row.promptTags} onChange={e => updateRow(row.id, { promptTags: e.target.value })}
+                      className={`${input} text-prompt`} />
                   </td>
-                  <td className="py-[0.3125rem] pr-2.5">
-                    <div className="flex items-center gap-[0.1875rem]">
+                  <td className={cell}>
+                    <span className={caption}>{fields[2]}</span>
+                    <div className="flex flex-1 min-w-0 items-center gap-[0.1875rem]">
                       {!charBlockIds.has(row.targetBlock) && (
                         <span title={lang === 'ja' ? 'このブロックは現在存在しません' : 'Block no longer exists'} className="text-[0.625rem] flex-shrink-0">⚠️</span>
                       )}
-                      <select value={row.targetBlock} onChange={e => updateRow(row.id, { targetBlock: e.target.value })}
-                        className="bg-transparent border-none outline-none text-muted text-[0.625rem] font-mono cursor-pointer min-w-0">
+                      <select aria-label={fields[2]} value={row.targetBlock} onChange={e => updateRow(row.id, { targetBlock: e.target.value })}
+                        className={`${input} text-muted cursor-pointer min-[600px]:max-w-[8rem]`}>
+                        {!charBlockIds.has(row.targetBlock) && <option value={row.targetBlock || ''} disabled>{lang === 'ja' ? '再選択' : 'Reselect'}</option>}
                         {blockOptions.map(b => <option key={b.id} value={b.id}>{lang === 'ja' ? b.ja : b.en}</option>)}
                       </select>
                     </div>
                   </td>
-                  <td className="py-[0.3125rem] pr-2.5">
-                    <input value={row.notes} onChange={e => updateRow(row.id, { notes: e.target.value })}
-                      placeholder="—"
-                      className="bg-transparent border-none outline-none text-muted text-[0.625rem] font-mono w-full" />
+                  <td className={cell}>
+                    <span className={caption}>{fields[3]}</span>
+                    <input aria-label={fields[3]} value={row.notes} onChange={e => updateRow(row.id, { notes: e.target.value })}
+                      placeholder="—" className={`${input} text-muted`} />
                   </td>
-                  <td className="py-[0.3125rem]">
-                    <div className="flex gap-1 items-center justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+                  <td className="py-1 max-[599px]:row-start-1 max-[599px]:col-start-2">
+                    <div className="flex gap-1 items-center justify-end">
                       <button onClick={() => insertToBlock(row)}
-                        disabled={!charBlockIds.has(row.targetBlock)}
+                        disabled={!row.promptTags?.trim() || !charBlockIds.has(row.targetBlock)}
+                        aria-label={lang === 'ja' ? `「${blockLabel(row.targetBlock)}」ブロックに追加` : `Add to ${blockLabel(row.targetBlock)} block`}
                         style={charBlockIds.has(row.targetBlock) ? { borderColor: char.color + '60', color: char.color } : undefined}
                         title={!charBlockIds.has(row.targetBlock)
                           ? (lang === 'ja' ? 'ブロックが存在しません' : 'Block no longer exists')
                           : (lang === 'ja' ? `「${blockLabel(row.targetBlock)}」ブロックに追加` : `Add to ${blockLabel(row.targetBlock)} block`)}
-                        className="border border-dim rounded px-1.5 py-0.5 text-[0.625rem] bg-transparent font-mono font-semibold disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer text-dim">
+                        className={`${action} font-semibold disabled:opacity-30`}>
                         {insertedRow === row.id ? '✓' : '→'}
                       </button>
-                      <button onClick={() => copyTags(row)}
+                      <button onClick={() => copyTags(row)} disabled={!row.promptTags?.trim()}
                         style={{ borderColor: char.color + '60', color: char.color }}
+                        aria-label={lang === 'ja' ? 'タグをコピー' : 'Copy tags'}
                         title={lang === 'ja' ? 'タグをコピー' : 'Copy tags'}
-                        className="border rounded px-1.5 py-0.5 text-[0.625rem] cursor-pointer bg-transparent font-mono">📋</button>
+                        className={action}>📋</button>
                       <button onClick={() => deleteRow(row.id)}
-                        className="border border-dim rounded px-1.5 py-0.5 text-[0.625rem] cursor-pointer bg-transparent text-muted font-mono">✕</button>
+                        aria-label={lang === 'ja' ? '行を削除' : 'Delete row'}
+                        className={action}>✕</button>
                     </div>
                   </td>
                 </tr>

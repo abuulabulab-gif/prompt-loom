@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 
 import { DndContext, closestCenter, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
 import CharVersions from "./components/CharVersions.jsx";
@@ -7,11 +7,12 @@ import { useVariations } from "./hooks/useVariations.js";
 import { SortableContext, arrayMove, rectSortingStrategy, horizontalListSortingStrategy } from "@dnd-kit/sortable";
 import CharTab from "./components/CharTab.jsx";
 import db, { loadState, saveState, saveCharImages, loadCharImages, deleteCharImages } from "./storage.js";
+import { snapshotBlock, restoreCustomBlock } from "./utils/blockSnapshot.js";
 import WelcomeHint from "./components/WelcomeHint.jsx";
 import LibraryModal from "./components/modals/LibraryModal.jsx";
 import {
   CHAR_COLORS, CHAR_COLORS_LIGHT, CHAR_EMOJIS, WARN_LEN, LIMIT_LEN,
-  uid, appendTag, splitTags, bareTag, countTags, toggleTag, hasTag, removeTag,
+  uid, appendTag, splitTags, bareTag, countTags, toggleTag, hasTag, removeTag, dedupeTags, tagKey, tagKeys,
   deep, downloadJSON, stripWeights, toNaiWeights, SPECIES_PARTS_MAP,
 } from "./data/constants.js";
 import { detectConflicts } from "./data/conflicts.js";
@@ -93,7 +94,7 @@ const EMPTY_BLOCKS = Object.freeze([]);
 //   997タグ）で、読み込み側の mergeCharacterBlocks が毎回 BLOCKS_DEF から作り直す
 //   ＝ディスクに保存する意味がない。クラウドpush（firestore.js toCloudChars）は
 //   最初から剥がしていた＝ローカル保存だけ取り残されていた（30キャラ＋版履歴で
-//   1回の自動保存が数MB級になり得た）。カスタムブロックは cats を持たないので素通し。
+//   1回の自動保存が数MB級になり得た）。カスタム欄だけは自作の分類を残す。
 const slimBlockForSave = (b) => {
   if (b.isCustomBlock) return b;
   const { cats: _cats, ...rest } = b;
@@ -105,13 +106,14 @@ const slimCharForSave = (c) => ({
   versions: (c.versions || []).map(v => ({ ...v, blocks: (v.blocks || []).map(slimBlockForSave) })),
 });
 
-function mergeCharacterBlocks(savedBlocks) {
+function mergeCharacterBlocks(savedBlocks, currentBlocks = []) {
   const defById = Object.fromEntries(BLOCKS_DEF.map(def => [def.id, def]));
   const processedIds = new Set();
 
   const merged = (savedBlocks || []).map(saved => {
-    if (saved.isCustomBlock) return saved;
     const resolvedId = LEGACY_BLOCK_IDS[saved.id] ?? saved.id;
+    const current = currentBlocks.find(b => b.id === resolvedId);
+    if (saved.isCustomBlock) return restoreCustomBlock(saved, current);
     const def = defById[resolvedId];
     if (!def) return null;
     processedIds.add(resolvedId);
@@ -121,10 +123,10 @@ function mergeCharacterBlocks(savedBlocks) {
       enabled:         saved.enabled    !== false,
       strength:        saved.strength   ?? def.strength,
       locked:          saved.locked     ?? false,
-      favTags:         saved.favTags    ?? [],
-      customTags:      saved.customTags ?? [],
-      collapsed:       saved.collapsed  !== undefined ? saved.collapsed : def.collapsed,
-      catStates:       saved.catStates  ?? {},
+      favTags:         saved.favTags    ?? current?.favTags ?? [],
+      customTags:      saved.customTags ?? current?.customTags ?? [],
+      collapsed:       saved.collapsed  ?? current?.collapsed ?? def.collapsed,
+      catStates:       saved.catStates  ?? current?.catStates ?? {},
       lastRandomPicks: saved.lastRandomPicks ?? [],
     };
   }).filter(Boolean);
@@ -177,14 +179,19 @@ export default function Loom() {
       return next.map(c => prevSet.has(c) ? c : { ...c, lastModified: now });
     });
   }, []);
-  const [activeCharId, setActiveCharId] = useState(() => characters[0]?.id);
+  const [selectedCharId, setActiveCharId] = useState(() => characters[0]?.id);
+  const activeChar = characters.find(c => c.id === selectedCharId) || characters[0];
+  const activeCharId = activeChar?.id;
   const [charPanelOpen, setCharPanelOpen] = useState(false);
   const [lang, setLang] = useState('ja');
   const [activeTool, setActiveTool] = useState('general');
   const [toolSuffixes, setToolSuffixes] = useState(Object.fromEntries(TOOLS.map(t => [t.id, t.suffix])));
   const [editingSuffix, setEditingSuffix] = useState(false);
   const [outputTab, setOutputTab] = useState('positive');
-  const [copyDraft, setCopyDraft] = useState(null);
+  // コピー前の手直しは保存・同期しない。別のキャラで鉛筆を押しても消さない。
+  const [copyDrafts, setCopyDrafts] = useState({});
+  const copyDraft = copyDrafts[activeCharId];
+  const setCopyDraft = draft => setCopyDrafts(prev => ({ ...prev, [activeCharId]: draft }));
   const [clipboardResult, setClipboardResult] = useState(null);
   const [badShare, setBadShare] = useState(false);
   /* ★HINOKO（このPCで動くAI制作工房）連携。
@@ -203,6 +210,7 @@ export default function Loom() {
   const [compareCharId, setCompareCharId] = useState(null);
   const [templateOpen, setTemplateOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saveNotice, setSaveNotice] = useState(null);
   const [theme, setTheme] = useState('light');
   const [featureMakerOpen, setFeatureMakerOpen] = useState(false);
@@ -291,6 +299,8 @@ export default function Loom() {
   const [dataMenuOpen, setDataMenuOpen] = useState(false);
   const [naturalLang, setNaturalLang] = useState('ja');
   const [apiConfig, setApiConfig] = useState({ provider: 'openai', apiKey: '' });
+  const polishRequest = useRef(null);
+  const suggestRequest = useRef(null);
   const [aiResult, setAiResult] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState('');
@@ -319,7 +329,6 @@ export default function Loom() {
   const templateUndoTimerRef = useRef(null);
   const sidebarLastTapRef = useRef({});
 
-  const activeChar = characters.find(c => c.id === activeCharId) || characters[0];
   const blocks = activeChar?.blocks || EMPTY_BLOCKS;
 
   const { syncStatus, syncErrToast, setSyncErrToast, syncErrCode, dataSizeToast, handleSignIn, handleForcePull, handleDeleteCloud, markRemoteApply } = useCloudSync({
@@ -342,9 +351,11 @@ export default function Loom() {
 
   // ── Storage: load on mount ──
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       try {
         const d = await loadState();
+        if (cancelled) return;
         if (d) {
           if (d.characters?.length) {
             // Merge saved characters with current BLOCKS_DEF so newly added tags always appear
@@ -358,6 +369,7 @@ export default function Loom() {
             const tmap = {};
             for (const c of d.characters) {
               const imgs = await loadCharImages(c.id);
+              if (cancelled) return;
               if (imgs.length > 0) tmap[c.id] = imgs;
             }
             setThumbs(tmap);
@@ -374,7 +386,11 @@ export default function Loom() {
           if (d.settingsUpdatedAt) setSettingsUpdatedAt(d.settingsUpdatedAt);
           if (d.deletedChars) setDeletedChars(d.deletedChars);
         }
-      } catch {}
+      } catch {
+        // 保存・終了時の書き込み・クラウド同期は loaded が false の間は止めて元データを保護する。
+        if (!cancelled) setLoadFailed(true);
+        return;
+      }
       // First-visit welcome hint
       try {
         const seen = await db.kv.get('welcomeSeen');
@@ -385,6 +401,7 @@ export default function Loom() {
         const ac = await db.kv.get('apiConfig');
         if (ac?.value) setApiConfig(ac.value);
       } catch {}
+      if (cancelled) return;
       // Check for ?share= URL param
       try {
         const sp = new URLSearchParams(window.location.search);
@@ -418,6 +435,7 @@ export default function Loom() {
       // 読み込めない共有リンクでも、端末内のキャラの自動保存は有効にする。
       setLoaded(true);
     })();
+    return () => { cancelled = true; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Storage: auto-save on change ──
@@ -658,14 +676,14 @@ export default function Loom() {
       if (c.id !== activeCharId) return c;
       const newBlocks = c.blocks.map(b => {
         const tags = tagsByBlock[b.id];
-        if (!tags?.length) return b;
-        const knownEns = new Set(b.cats?.flatMap(cat => cat.t.map(t => t.en.toLowerCase())) || []);
+        if (b.locked || !tags?.length) return b;
+        const knownEns = new Set(b.cats?.flatMap(cat => cat.t.map(t => tagKey(t.en))) || []);
         let text = b.text;
         const newCustomTags = [...(b.customTags || [])];
-        tags.forEach(t => {
+        splitTags(dedupeTags(tags.join(', '))).forEach(t => {
           text = appendTag(text, t, '1.0');
           // Unknown tag → also register in customTags so it's togglable in the UI
-          if (!knownEns.has(t.toLowerCase()) && !newCustomTags.some(ct => ct.text.toLowerCase() === t.toLowerCase())) {
+          if (!knownEns.has(tagKey(t)) && !newCustomTags.some(ct => tagKey(ct.text) === tagKey(t))) {
             newCustomTags.push({ id: uid(), text: t });
           }
         });
@@ -693,30 +711,34 @@ export default function Loom() {
 
   const handleTagSuggest = async () => {
     if (!apiConfig.apiKey || !posText) return;
+    const request = suggestRequest.current = {};
     setTagSuggestBusy(true); setTagSuggestError(''); setTagSuggestions([]);
     try {
       const res = await callTagSuggest({ provider: apiConfig.provider, apiKey: apiConfig.apiKey, currentTags: posText, lang });
+      if (suggestRequest.current !== request) return;
       setTagSuggestions(res);
       setTagSuggestOpen(true);
     } catch (e) {
+      if (suggestRequest.current !== request) return;
       setTagSuggestError(localizeApiError(e.message, lang));
       setTagSuggestOpen(true);
     } finally {
-      setTagSuggestBusy(false);
+      if (suggestRequest.current === request) setTagSuggestBusy(false);
     }
   };
 
   const handleAiPolish = async () => {
     if (!naturalText || !apiConfig.apiKey) return;
+    const request = polishRequest.current = {};
     setAiBusy(true);
     setAiError('');
     try {
       const result = await callAI({ provider: apiConfig.provider, apiKey: apiConfig.apiKey, text: naturalText, naturalLang });
-      setAiResult(result);
+      if (polishRequest.current === request) setAiResult(result);
     } catch (e) {
-      setAiError(localizeApiError(e.message, lang));
+      if (polishRequest.current === request) setAiError(localizeApiError(e.message, lang));
     } finally {
-      setAiBusy(false);
+      if (polishRequest.current === request) setAiBusy(false);
     }
   };
 
@@ -734,6 +756,7 @@ export default function Loom() {
     await deleteCharImages(id);
     setThumbs(prev => { const n = { ...prev }; delete n[id]; return n; });
     setDeletedChars(prev => ({ ...prev, [id]: Date.now() }));
+    setCopyDrafts(prev => { const next = { ...prev }; delete next[id]; return next; });
     const r = characters.filter(c => c.id !== id);
     setCharacters(r);
     setOrderUpdatedAt(Date.now());
@@ -772,7 +795,7 @@ export default function Loom() {
   const restoreVersion = (ver) => {
     if (!window.confirm(lang === 'ja' ? `"${ver.name}" を復元しますか？（現在のブロックが上書きされます）` : `Restore "${ver.name}"? Current blocks will be overwritten.`)) return;
     // mergeCharacterBlocks re-adds cats from BLOCKS_DEF (needed for cloud-loaded versions where cats were stripped)
-    updateChar(activeCharId, { blocks: mergeCharacterBlocks(ver.blocks), memo: ver.memo });
+    updateChar(activeCharId, { blocks: mergeCharacterBlocks(ver.blocks, blocks), memo: ver.memo });
   };
   const deleteVersion = (verId) => updateChar(activeCharId, { versions: (activeChar.versions || []).filter(v => v.id !== verId) });
 
@@ -1044,8 +1067,13 @@ export default function Loom() {
   };
 
   // ── Output computation ──
-  const posText = blocks.filter(b => b.enabled !== false && b.id !== 'negative' && b.text?.trim()).map(b => b.text.trim()).join(', ');
-  const negBlock = blocks.find(b => b.id === 'negative');
+  // ロックや手入力の原文を保ち、出力時だけ同じ欄の重複を除く。
+  const outputBlocks = useMemo(() => blocks.map(b => {
+    const text = dedupeTags(b.text || '');
+    return text === b.text ? b : { ...b, text };
+  }), [blocks]);
+  const posText = outputBlocks.filter(b => b.enabled !== false && b.id !== 'negative' && b.text.trim()).map(b => b.text.trim()).join(', ');
+  const negBlock = outputBlocks.find(b => b.id === 'negative');
   const negText = negBlock?.enabled !== false ? negBlock?.text?.trim() || '' : '';
 
   const tool = TOOLS.find(t => t.id === activeTool) || TOOLS[0];
@@ -1060,10 +1088,18 @@ export default function Loom() {
   };
   const finalPosText = formatPositive(posText);
 
-  const naturalText = naturalLang === 'ja' ? toNaturalJa(blocks) : toNaturalEn(blocks);
-  // Reset AI result when source text or language changes
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { setAiResult(''); setAiError(''); }, [naturalText, naturalLang]);
+  const naturalText = naturalLang === 'ja' ? toNaturalJa(outputBlocks) : toNaturalEn(outputBlocks);
+  // 古い応答が切替先に届いても反映しない。同じ文章の別キャラも区別する。
+  useLayoutEffect(() => {
+    polishRequest.current = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setAiResult(''); setAiError(''); setAiBusy(false);
+  }, [activeCharId, naturalText, naturalLang, apiConfig]);
+  useLayoutEffect(() => {
+    suggestRequest.current = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTagSuggestBusy(false); setTagSuggestOpen(false);
+  }, [activeCharId, apiConfig]);
   // Auto-call AI when switching TO natural tab (not on every tag change)
   const prevOutputTabRef = useRef('positive');
   useEffect(() => {
@@ -1100,16 +1136,16 @@ export default function Loom() {
   // ── History ──
   const makeHistoryEntry = (isSnapshot = false) => {
     if (!posText) return null;
-    // Strip cats from blocks — they're in BLOCKS_DEF and can be reconstructed on restore.
-    // This prevents history from ballooning to megabytes and breaking cloud sync.
-    const slimBlocks = activeChar.blocks.map(b =>
-      b.isCustomBlock
-        ? { id: b.id, name: b.name, nameEn: b.nameEn, icon: b.icon, color: b.color, text: b.text, enabled: b.enabled, strength: b.strength, locked: b.locked, isCustomBlock: true }
-        : { id: b.id, text: b.text, enabled: b.enabled, strength: b.strength, locked: b.locked }
-    );
+    const slimBlocks = activeChar.blocks.map(snapshotBlock);
     return { id: uid(), ts: Date.now(), isSnapshot, charId: activeChar.id, charName: activeChar.name, charColor: activeChar.color, charEmoji: activeChar.emoji, blocks: slimBlocks, posText, negText };
   };
-  const pushHistory = (entry) => { if (!entry) return; setHistory(prev => [entry, ...prev.filter(e => e.posText !== posText)].slice(0, 20)); };
+  const pushHistory = entry => {
+    if (!entry) return;
+    setHistory(prev => [entry, ...prev.filter(e =>
+      e.charId !== entry.charId || e.negText !== entry.negText || e.posText !== entry.posText ||
+      e.isSnapshot !== entry.isSnapshot || JSON.stringify(e.blocks) !== JSON.stringify(entry.blocks)
+    )].slice(0, 20));
+  };
 
   const {
     colorPickerOpen, setColorPickerOpen,
@@ -1134,7 +1170,7 @@ export default function Loom() {
     if (outputTab === 'positive' && textToCopy && localStorage.getItem('loom_autolog_copy') !== 'false') {
       const log = activeChar.promptLog || [];
       const lastEntry = log[0];
-      if (lastEntry && lastEntry.posText === textToCopy) {
+      if (lastEntry && lastEntry.posText === textToCopy && lastEntry.negText === negText && lastEntry.tool === activeTool) {
         // Same content: update timestamp only, don't create duplicate entry
         setCharacters(prev => prev.map(c => c.id !== activeCharId ? c : {
           ...c, promptLog: [{ ...lastEntry, ts: Date.now() }, ...log.slice(1)],
@@ -1146,7 +1182,7 @@ export default function Loom() {
         setTimeout(() => setAutoLogToast(false), 2800);
       } else {
         const autoTitle = textToCopy.split(',')[0]?.trim().slice(0, 30) || '';
-        const slimBlocks = activeChar.blocks.map(b => { const { cats: _cats, lastRandomPicks: _lrp, ...r } = b; return r; });
+        const slimBlocks = activeChar.blocks.map(snapshotBlock);
         addToPromptLog({ id: uid(), ts: Date.now(), title: autoTitle, tool: activeTool, labels: [], posText: textToCopy, negText, memo: '', blocks: slimBlocks });
         setAutoLogToast('saved');
         setTimeout(() => setAutoLogToast(false), 2200);
@@ -1156,6 +1192,7 @@ export default function Loom() {
 
   // ── Keyboard shortcuts ──
   useEffect(() => {
+    if (!loaded) return;
     const onKey = (e) => {
       if (e.isComposing || e.defaultPrevented || e.target.closest?.('dialog[open]')) return;
       const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable;
@@ -1252,7 +1289,7 @@ export default function Loom() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paletteOpen, globalSearchOpen, libraryOpen, analyzeOpen, historyOpen, templateOpen, colorPickerOpen, featureMakerOpen, materialMakerOpen, cutoutMakerOpen, sceneOpen, settingsOpen, blockStatusOpen, focusBlockId,
+  }, [loaded, paletteOpen, globalSearchOpen, libraryOpen, analyzeOpen, historyOpen, templateOpen, colorPickerOpen, featureMakerOpen, materialMakerOpen, cutoutMakerOpen, sceneOpen, settingsOpen, blockStatusOpen, focusBlockId,
       activeCharId, currentText, textToCopy, outputTab, activeTool, posText, negText, activeChar, charListOpen, supportOpen,
       asymMakerOpen, dataMenuOpen, quickOpen, jumpOpen, naturalToTagsOpen, thumbPreview]);
 
@@ -1271,6 +1308,7 @@ export default function Loom() {
   const startOutputDrag = useOutputDrag(outputHeight, setOutputHeight);
 
   useEffect(() => {
+    if (!loaded) return;
     const el = charBarRef.current;
     if (!el) return;
     const onWheel = e => {
@@ -1280,7 +1318,7 @@ export default function Loom() {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, []);
+  }, [loaded]);
 
   // キャラ切り替え時にブロックリストを先頭に戻す
   useEffect(() => {
@@ -1325,8 +1363,11 @@ export default function Loom() {
   };
 
   const restoreFromHistory = (entry) => {
-    // Rebuild full block objects (with cats) from slim history snapshot
-    setCharacters(prev => prev.map(c => c.id === activeCharId ? { ...c, blocks: mergeCharacterBlocks(entry.blocks) } : c));
+    if (entry.charId !== activeCharId && !window.confirm(lang === 'ja'
+      ? `「${entry.charName}」の履歴で、現在の「${activeChar.name}」のブロックを置き換えますか？`
+      : `Replace the blocks of "${activeChar.name}" with the history of "${entry.charName}"?`)) return;
+    setCharacters(prev => prev.map(c => c.id === activeCharId
+      ? { ...c, blocks: mergeCharacterBlocks(entry.blocks, c.blocks) } : c));
     setHistoryOpen(false);
     setCopyDraft(null);
     setMainTab('editor');
@@ -1462,7 +1503,7 @@ export default function Loom() {
   };
 
   // ── Balance meter ──
-  const balanceBlocks = blocks.filter(b => b.enabled !== false && b.id !== 'negative' && b.text?.trim());
+  const balanceBlocks = outputBlocks.filter(b => b.enabled !== false && b.id !== 'negative' && b.text?.trim());
   const totalTags = balanceBlocks.reduce((s, b) => s + countTags(b.text), 0);
 
   const variations = useVariations(blocks, activeCharId, randomMode);
@@ -1602,6 +1643,23 @@ export default function Loom() {
         {lang === 'ja' ? 'おまかせ' : 'Random'}
       </button>
     </div>
+  );
+
+  if (!loaded) return (
+    <main className="min-h-screen grid place-items-center bg-bg text-fg p-5 font-sans">
+      {loadFailed ? (
+        <section role="alert" className="max-w-md rounded-xl border border-line bg-surface p-6">
+          <h1 className="text-lg font-bold">{lang === 'ja' ? '保存データを読み込めませんでした' : 'Could not load saved data'}</h1>
+          <p className="my-4 text-sm leading-relaxed text-muted">
+            {lang === 'ja' ? 'データを保護するため、自動保存と同期を停止しています。サイトのデータを消さずに、もう一度読み込んでください。'
+              : 'Autosave and sync are paused to protect your work. Retry without clearing site data.'}
+          </p>
+          <button className="loom-roll rounded-lg px-4 py-2 font-semibold" onClick={() => window.location.reload()}>
+            {lang === 'ja' ? '再読み込み' : 'Reload'}
+          </button>
+        </section>
+      ) : <p role="status">{lang === 'ja' ? 'キャラを読み込んでいます…' : 'Loading characters…'}</p>}
+    </main>
   );
 
   return (
@@ -2150,15 +2208,15 @@ export default function Loom() {
       )}
 
       {/* ── CHARACTER NOTE ── */}
-      {mainTab === 'note' && activeChar && (
-        <CharacterNote
+      {activeChar && (
+        <CharacterNote visible={mainTab === 'note'} characters={characters}
           char={{ ...activeChar, color: charColor(activeChar.color) }}
           lang={lang}
           activeTool={activeTool}
           posText={finalPosText}
           negText={negText}
           onUpdateChar={upd => updateChar(activeCharId, upd)}
-          onRestoreBlocks={savedBlocks => { updateChar(activeCharId, { blocks: mergeCharacterBlocks(savedBlocks) }); setMainTab('editor'); }}
+          onRestoreBlocks={savedBlocks => { updateChar(activeCharId, { blocks: mergeCharacterBlocks(savedBlocks, blocks) }); setMainTab('editor'); }}
         />
       )}
 
@@ -2170,7 +2228,7 @@ export default function Loom() {
               const focusBlock = focusBlockId ? visibleBlocks.find(b => b.id === focusBlockId) : null;
               const otherChars = characters.filter(c => c.id !== activeCharId);
               const renderCard = (block, idx, isFocusMode = false) => (
-                <BlockCard key={block.id} block={block} lang={lang} orderNum={idx + 1}
+                <BlockCard key={activeCharId + ":" + block.id} block={block} lang={lang} orderNum={idx + 1}
                   onUpdate={upd => handleBlockUpdate(block.id, upd)}
                   onMove={dir => moveBlock(block.id, dir)}
                   isFirst={idx === 0} isLast={idx === visibleBlocks.length - 1}
@@ -2279,7 +2337,7 @@ export default function Loom() {
                                     <span style={{ background: blockTextColor(b) + '22', border: `1px solid ${blockTextColor(b)}60`, color: blockTextColor(b) }} className="min-w-4 h-4 rounded-full text-[0.5625rem] font-bold flex items-center justify-center font-mono flex-shrink-0">{num}</span>
                                     <span className="text-[0.6875rem]">{b.icon}</span>
                                     <span className="text-fg text-[0.625rem] font-semibold truncate flex-1">{lang === 'ja' ? b.name : b.nameEn}</span>
-                                    {b.text && <span style={{ color: blockTextColor(b) + '99' }} className="text-[0.5625rem] font-mono flex-shrink-0">{countTags(b.text)}</span>}
+                                    {b.text && <span style={{ color: blockTextColor(b) + '99' }} className="text-[0.5625rem] font-mono flex-shrink-0">{countTags(dedupeTags(b.text || ''))}</span>}
                                   </div>
                                 );
                               })}
@@ -2342,7 +2400,7 @@ export default function Loom() {
                   ✕ {lang === 'ja' ? '閉じる' : 'Close'}
                 </button>
               </div>
-              <BlockCard block={mFocusBlock} lang={lang} orderNum={mFocusIdx + 1}
+              <BlockCard key={activeCharId + ":" + mFocusBlock.id} block={mFocusBlock} lang={lang} orderNum={mFocusIdx + 1}
                 onUpdate={upd => handleBlockUpdate(mFocusBlock.id, upd)}
                 onMove={dir => moveBlock(mFocusBlock.id, dir)}
                 isFirst={mFocusIdx === 0} isLast={mFocusIdx === visibleBlocks.length - 1}
@@ -2427,7 +2485,7 @@ export default function Loom() {
                       <span className="text-[0.5625rem] font-mono text-muted flex-shrink-0">✎</span>
                       {b.text && (
                         <span className="text-[0.5625rem] font-mono font-bold flex-shrink-0" style={{ color: blockTextColor(b) }}>
-                          {countTags(b.text)}t
+                          {countTags(dedupeTags(b.text || ''))}t
                         </span>
                       )}
                     </button>
@@ -2446,7 +2504,7 @@ export default function Loom() {
                     </span>
                     {b.text && (
                       <span className="text-[0.5625rem] font-mono font-bold flex-shrink-0" style={{ color: blockTextColor(b) }}>
-                        {countTags(b.text)}t
+                        {countTags(dedupeTags(b.text || ''))}t
                       </span>
                     )}
                   </button>
@@ -2504,7 +2562,7 @@ export default function Loom() {
                 const isActive = c.id === activeCharId;
                 const cc = theme === 'light' ? (c.colorLight ?? c.color) : c.color;
                 const thumb = thumbs[c.id]?.[0];
-                const nonNeg = c.blocks.filter(b => b.id !== 'negative');
+                const nonNeg = c.blocks.filter(b => b.id !== 'negative').map(b => ({ ...b, text: dedupeTags(b.text || '') }));
                 const total  = nonNeg.length;
                 const active = nonNeg.filter(b => b.enabled !== false && b.text).length;
                 const tags   = nonNeg.filter(b => b.enabled !== false).reduce((s, b) => s + countTags(b.text), 0);
@@ -2530,7 +2588,7 @@ export default function Loom() {
                 //    まとめて1件の注意（1項目ずつ数えると大半のキャラが「中」になり、狼少年化する）
                 //    判定はタグ単位（部分一致だと short hair の short を身長と誤読する）
                 const tagsPerBlock = nonNeg.filter(b => b.enabled !== false && b.text)
-                  .map(b => ({ name: b[lang === 'ja' ? 'name' : 'nameEn'], set: new Set(splitTags(b.text).map(s => bareTag(s).toLowerCase())) }));
+                  .map(b => ({ name: b[lang === 'ja' ? 'name' : 'nameEn'], set: new Set(tagKeys(b.text)) }));
                 const tagSet = new Set(tagsPerBlock.flatMap(x => [...x.set]));
                 const SKIN_TAGS   = ['fair skin','pale skin','tan skin','dark skin','olive skin','red skin','blue skin','grey skin','green skin'];
                 const HEIGHT_TAGS = ['tall','petite','short stature','tall female','tall male'];
@@ -2989,11 +3047,12 @@ export default function Loom() {
                       </div>
                       <button
                         onClick={() => {
-                          if (!block) return;
+                          if (!block || block.locked) return;
                           updateBlock(block.id, { text: appendTag(block.text, s.tag, '1.0'), enabled: true });
                           setTagSuggestions(prev => prev.filter((_, j) => j !== i));
                         }}
-                        disabled={!block}
+                        disabled={!block || block.locked}
+                        title={block?.locked ? (lang === 'ja' ? '編集をロック中' : 'Editing locked') : undefined}
                         className="rounded-[0.3125rem] px-[0.5625rem] py-1 text-[0.625rem] font-mono cursor-pointer disabled:opacity-40 flex-shrink-0 border-none text-white"
                         style={{ background: 'rgb(var(--c-green) / 0.8)' }}>
                         + {lang === 'ja' ? '追加' : 'Add'}
@@ -3133,7 +3192,7 @@ export default function Loom() {
         onArchive={archiveCharacter}
         onDelete={deleteCharacter}
         onSetFolder={setCharFolder} />}
-      {historyOpen && <HistoryModal history={history} lang={lang} onClose={() => setHistoryOpen(false)} onRestore={restoreFromHistory} onDelete={id => setHistory(prev => prev.filter(h => h.id !== id))} />}
+      {historyOpen && <HistoryModal history={history} activeChar={activeChar} lang={lang} onClose={() => setHistoryOpen(false)} onRestore={restoreFromHistory} onDelete={id => setHistory(prev => prev.filter(h => h.id !== id))} />}
       {naturalToTagsOpen && <NaturalToTagsModal lang={lang} apiConfig={apiConfig} blocks={blocks} onAddTags={handleAddTagsFromNatural} onClose={() => setNaturalToTagsOpen(false)} initialTab={naturalToTagsTab} />}
       {templateOpen && <TemplateModal lang={lang} isMobile={isMobile} onApply={applyTemplate} onClose={() => setTemplateOpen(false)}
         hasBase={!!activeChar?.tmplBase} baseSavedAt={activeChar?.tmplBase?.savedAt}
@@ -3303,7 +3362,9 @@ export default function Loom() {
               ⚠ {lang === 'ja' ? '同期に失敗しました' : 'Sync failed'}
             </div>
             <div className="text-muted leading-[1.55]">
-              {syncErrCode === 'resource-exhausted'
+              {syncErrCode === 'read-failed'
+                ? (lang === 'ja' ? 'クラウドを読み込めなかったため送信を保留しました。接続を確認し、同期を再試行してください。' : 'Upload paused until cloud data can be read. Check your connection and retry sync.')
+                : syncErrCode === 'resource-exhausted'
                 ? (lang === 'ja' ? 'Firebaseの無料枠上限に達した可能性があります（日本時間09:00リセット）。' : 'Firebase free quota may be exceeded (resets at 09:00 JST).')
                 : syncErrCode === 'permission-denied'
                 ? (lang === 'ja' ? 'Firestoreのアクセス権限エラーです。ログインし直してみてください。' : 'Firestore permission denied. Try signing out and back in.')

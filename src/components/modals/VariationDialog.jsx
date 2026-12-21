@@ -1,12 +1,14 @@
 // 2026-12-19 LOOM — compare all three prompts without resizing the output dock.
 import { useState } from 'react';
 import Dialog from '../Dialog.jsx';
+import { dedupeTags } from '../../data/constants.js';
 import { getTagLabels, toNaturalEn, toNaturalJa } from '../../utils/naturalLanguage.js';
 
 function Variation({ index, blocks, format, naturalLang, ja, active, choose, visible }) {
   const [natural, setNatural] = useState(false);
   const [result, setResult] = useState(null);
-  const enabled = blocks.filter(b => b.enabled !== false && b.id !== 'negative');
+  const enabled = blocks.filter(b => b.enabled !== false && b.id !== 'negative')
+    .map(b => ({ ...b, text: dedupeTags(b.text || '') }));
   const text = natural
     ? (naturalLang === 'ja' ? toNaturalJa(enabled) : toNaturalEn(enabled))
     : format(enabled.map(b => b.text?.trim()).filter(Boolean).join(', '));

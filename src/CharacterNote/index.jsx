@@ -9,14 +9,34 @@ const TABS = [
   { id: 'tagmap',  icon: '🗂️', ja: 'タグ対応表',    en: 'Tag Map' },
 ];
 
-export default function CharacterNote({ char, lang, activeTool, posText, negText, onUpdateChar, onRestoreBlocks }) {
+export default function CharacterNote({ char, characters, visible = true, lang, activeTool, posText, negText, onUpdateChar, onRestoreBlocks }) {
   const [tab, setTab] = useState(() => {
     const saved = sessionStorage.getItem('loom_noteTab');
     return TABS.some(t => t.id === saved) ? saved : 'profile';
   });
 
+  // 複製したキャラはログIDも同じ。未確定の入力は保存・同期対象から分け、キャラごとに持つ。
+  const [byChar, setByChar] = useState(() => new Map());
+  if (byChar.size && characters) {
+    const ids = new Set(characters.map(c => c.id));
+    const remaining = [...byChar].filter(([id]) => ids.has(id));
+    if (remaining.length !== byChar.size) setByChar(new Map(remaining));
+  }
+  if (!visible) return null;
+
+  const drafts = byChar.get(char.id) || {};
+  const setDraft = (key, value) => setByChar(prev => {
+    const next = new Map(prev);
+    const own = { ...prev.get(char.id) };
+    if (value == null) delete own[key];
+    else own[key] = value;
+    if (Object.keys(own).length) next.set(char.id, own);
+    else next.delete(char.id);
+    return next;
+  });
+
   return (
-    <div className="max-w-[47.5rem] mx-auto px-3.5 py-[0.8125rem]">
+    <div key={char.id} className="max-w-[47.5rem] mx-auto px-3.5 py-[0.8125rem]">
       {/* Sub-tab bar */}
       <div className="flex gap-1 mb-4 flex-wrap">
         {TABS.map(t => (
@@ -35,6 +55,7 @@ export default function CharacterNote({ char, lang, activeTool, posText, negText
       )}
       {tab === 'log' && (
         <PromptLog
+          drafts={drafts} setDraft={setDraft}
           char={char} lang={lang} activeTool={activeTool}
           posText={posText} negText={negText}
           onUpdate={onUpdateChar}
@@ -42,7 +63,8 @@ export default function CharacterNote({ char, lang, activeTool, posText, negText
         />
       )}
       {tab === 'tagmap' && (
-        <TagMap char={char} lang={lang} onUpdate={onUpdateChar} blocks={char.blocks || []} />
+        <TagMap char={char} lang={lang} onUpdate={onUpdateChar} blocks={char.blocks || []}
+          draft={drafts.row} setDraft={row => setDraft('row', row)} />
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { splitTags, bareTag, appendTag, removeTag, hasTag, OPTIONAL_CAT_NAMES, RARE_OPT_CAT_NAMES, BLOCK_RANDOM_RULES, TIER3_TAGS, RANDOM_EXCLUDE_TAGS, RANDOM_EXCLUSION_RULES, RANDOM_COMBO_RULES, WEAPON_TAGS, WEAPON_PICK_PROB, HAND_POSE_TAGS } from "../data/constants.js";
+import { tagKeys, appendTag, removeTag, hasTag, OPTIONAL_CAT_NAMES, RARE_OPT_CAT_NAMES, BLOCK_RANDOM_RULES, TIER3_TAGS, RANDOM_EXCLUDE_TAGS, RANDOM_EXCLUSION_RULES, RANDOM_COMBO_RULES, WEAPON_TAGS, WEAPON_PICK_PROB, HAND_POSE_TAGS } from "../data/constants.js";
 import { CONFLICT_MAP } from "../data/conflicts.js";
 import { applyMaterialMakerLayer } from "../data/materials.js";
 import { applyOutfitStackPenalty, applyColorMakerLayer, applyFeatureMakerLayer, applyAtmosphereLayer } from "../utils/randomLayers.js";
@@ -77,7 +77,7 @@ function pickForBlock(block, sharedExcluded) {
 function applyVariationCombos(rerolledMap, fixedTags = []) {
   const allTags = [...fixedTags];
   for (const text of Object.values(rerolledMap)) {
-    splitTags(text).forEach(seg => allTags.push(bareTag(seg).toLowerCase()));
+    allTags.push(...tagKeys(text));
   }
 
   const addCombo = (blockId, tag) => {
@@ -129,7 +129,7 @@ export function useVariations(blocks, charId, mode) {
     const variants = [];
     const fixedTags = [];
     for (const block of blocks.filter(b => b.enabled !== false && b.id !== 'negative' && !canVary(b))) {
-      splitTags(block.text || '').forEach(seg => fixedTags.push(bareTag(seg).toLowerCase()));
+      fixedTags.push(...tagKeys(block.text || ''));
     }
 
     for (let v = 0; v < 3; v++) {

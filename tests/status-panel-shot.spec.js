@@ -1,13 +1,11 @@
-import { test } from '@playwright/test';
+import { test, expect, openCharacterPanel } from './local-app.js';
 
-test('block status panel', async ({ page }) => {
-  await page.goto('http://localhost:5174/', { waitUntil: 'networkidle' });
-  try { await page.locator('button:has-text("わかった")').first().click({ timeout: 2000 }); } catch {}
-  await page.waitForTimeout(500);
-
-  // グリッドアイコンをクリック
-  const gridIcon = page.locator('div[title="ブロックステータス"]').first();
-  await gridIcon.click();
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: 'audit-shots/block-status-dark.png' });
+test('character panel opens in dark mode and adds a character', async ({ page }, testInfo) => {
+  const grid = await openCharacterPanel(page, 'dark');
+  const add = page.getByRole('button', { name: /新キャラクターを追加/ });
+  await expect(add).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath('block-status-dark.png') });
+  await add.click();
+  await expect(grid).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByLabel('キャラ名')).toHaveValue('キャラ 2');
 });

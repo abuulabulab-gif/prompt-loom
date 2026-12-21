@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { TOOLS } from "../data/tools.js";
 
-export default function PromptLogEntry({ entry, lang, char, onRestore, onDelete, onEdit }) {
-  const [expanded, setExpanded] = useState(false);
-  const [editMode, setEditMode] = useState(false);
-  const [editTitle, setEditTitle] = useState(entry.title || '');
-  const [editMemo, setEditMemo] = useState(entry.memo || '');
-  const [editPosText, setEditPosText] = useState(entry.posText || '');
-  const [editNegText, setEditNegText] = useState(entry.negText || '');
+export default function PromptLogEntry({ entry, lang, char, onRestore, onDelete, onEdit, draft, setDraft }) {
+  const [expanded, setExpanded] = useState(!!draft);
+  const editMode = !!draft;
+  const startEdit = () => setDraft({
+    title: entry.title || '', memo: entry.memo || '', posText: entry.posText || '', negText: entry.negText || '',
+  });
   const [copied, setCopied] = useState(false);
 
   const fmtTs = ts => {
@@ -30,7 +29,7 @@ export default function PromptLogEntry({ entry, lang, char, onRestore, onDelete,
         <span className="text-muted text-[0.625rem] font-mono font-semibold flex-shrink-0">🕐 {fmtTs(entry.ts)}</span>
 
         {editMode ? (
-          <input value={editTitle} onChange={e => setEditTitle(e.target.value)}
+          <input value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })}
             className="flex-1 bg-bg border border-line rounded text-[0.6875rem] px-1.5 py-0.5 font-mono text-fg outline-none min-w-[6.25rem]" />
         ) : (
           <span className="text-fg text-[0.6875rem] font-semibold flex-1 truncate min-w-0">
@@ -74,7 +73,7 @@ export default function PromptLogEntry({ entry, lang, char, onRestore, onDelete,
             <div className="mb-2">
               <div className="text-muted text-[0.625rem] font-mono font-bold mb-[0.1875rem] uppercase tracking-[0.08em]">Positive</div>
               {editMode ? (
-                <textarea value={editPosText} onChange={e => setEditPosText(e.target.value)}
+                <textarea value={draft.posText} onChange={e => setDraft({ ...draft, posText: e.target.value })}
                   className="w-full bg-bg border border-line rounded-[0.3125rem] text-[0.6875rem] px-2 py-1.5 font-mono text-prompt outline-none resize-y min-h-[3.75rem] leading-[1.6]" />
               ) : (
                 <div className="text-prompt text-[0.6875rem] font-mono break-all leading-[1.6] bg-bg rounded-[0.3125rem] px-[0.5625rem] py-[0.4375rem] select-all">
@@ -87,7 +86,7 @@ export default function PromptLogEntry({ entry, lang, char, onRestore, onDelete,
             <div className="mb-2">
               <div className="text-muted text-[0.625rem] font-mono font-bold mb-[0.1875rem] uppercase tracking-[0.08em]">Negative</div>
               {editMode ? (
-                <textarea value={editNegText} onChange={e => setEditNegText(e.target.value)}
+                <textarea value={draft.negText} onChange={e => setDraft({ ...draft, negText: e.target.value })}
                   className="w-full bg-bg border border-line rounded-[0.3125rem] text-[0.6875rem] px-2 py-1.5 font-mono text-muted outline-none resize-y min-h-10 leading-[1.6]" />
               ) : (
                 <div className="text-muted text-[0.6875rem] font-mono break-all leading-[1.6] bg-bg rounded-[0.3125rem] px-[0.5625rem] py-[0.4375rem] select-all">
@@ -98,7 +97,7 @@ export default function PromptLogEntry({ entry, lang, char, onRestore, onDelete,
           )}
 
           {editMode ? (
-            <textarea value={editMemo} onChange={e => setEditMemo(e.target.value)}
+            <textarea value={draft.memo} onChange={e => setDraft({ ...draft, memo: e.target.value })}
               placeholder={lang === 'ja' ? 'メモ...' : 'Notes...'}
               className="w-full bg-bg border border-line rounded-[0.3125rem] text-[0.6875rem] px-2 py-1.5 font-mono text-fg outline-none resize-none min-h-[3.125rem] mb-2 leading-[1.7]" />
           ) : entry.memo ? (
@@ -122,28 +121,19 @@ export default function PromptLogEntry({ entry, lang, char, onRestore, onDelete,
             {editMode ? (
               <>
                 <button
-                  onClick={() => {
-                    onEdit({ ...entry, title: editTitle, memo: editMemo, posText: editPosText, negText: editNegText, editedAt: Date.now() });
-                    setEditMode(false);
-                  }}
+                  onClick={() => onEdit({ ...entry, ...draft, editedAt: Date.now() })}
                   style={{ background: char.color, color: '#000' }}
                   className="border-none rounded-[0.3125rem] px-[0.5625rem] py-1 text-[0.625rem] font-bold cursor-pointer">
                   {lang === 'ja' ? '保存' : 'Save'}
                 </button>
                 <button
-                  onClick={() => {
-                    setEditMode(false);
-                    setEditTitle(entry.title || '');
-                    setEditMemo(entry.memo || '');
-                    setEditPosText(entry.posText || '');
-                    setEditNegText(entry.negText || '');
-                  }}
+                  onClick={() => setDraft(null)}
                   className="border border-dim rounded-[0.3125rem] px-[0.5625rem] py-1 text-[0.625rem] font-mono cursor-pointer text-muted bg-transparent">
                   {lang === 'ja' ? 'キャンセル' : 'Cancel'}
                 </button>
               </>
             ) : (
-              <button onClick={() => setEditMode(true)}
+              <button onClick={startEdit}
                 className="border border-dim rounded-[0.3125rem] px-[0.5625rem] py-1 text-[0.625rem] font-mono cursor-pointer text-muted bg-transparent">
                 ✏️ {lang === 'ja' ? '編集' : 'Edit'}
               </button>

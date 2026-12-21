@@ -735,8 +735,8 @@ export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds 
                 </p>
                 <p className="text-muted text-[0.6875rem] leading-[1.7] mt-2">
                   {lang === 'ja'
-                    ? 'すべてのデータはお使いのブラウザ内（IndexedDB）に保存されます。外部サーバーへの送信はありません。'
-                    : 'All data is stored locally in your browser (IndexedDB). Nothing is sent to external servers.'}
+                    ? 'キャラや設定はこのブラウザに保存されます。ログイン中はキャラ・設定・履歴をクラウドと同期します。外部AIを使うときは、依頼内容を選んだサービスに送信します。'
+                    : 'Characters and settings are saved in this browser. When signed in, LOOM syncs characters, settings and history to the cloud. External AI requests go to the service you select.'}
                 </p>
                 <p className="text-muted text-[0.6875rem] leading-[1.7] mt-1.5">
                   {lang === 'ja' ? '公式X（Twitter）: ' : 'Official X (Twitter): '}
@@ -810,8 +810,8 @@ export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds 
                   </div>
                   <p className="text-muted text-[0.625rem] leading-[1.6]">
                     {lang === 'ja'
-                      ? 'Firestoreに保存された同期データを削除します。この端末のローカルデータは消えません。'
-                      : 'Deletes your synced data from Firestore. Local data on this device is not affected.'}
+                      ? 'この端末のデータは残ります。ログインしたまま編集すると、クラウドに再び保存されます。'
+                      : 'Local data stays on this device. Editing while signed in will save your data to the cloud again.'}
                   </p>
                   {deleteState === 'idle' && (
                     <button

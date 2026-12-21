@@ -15,7 +15,7 @@
 //   isTagActive()       … ベースタグのボタンを「カバー中」も選択表示のまま維持
 //   removeCoveringTags()… カバー中のボタンをOFFした時にメーカータグごと除去
 
-import { splitTags, bareTag, hasTag, appendTag } from './constants.js';
+import { tagKey, tagKeys, filterTags, hasTag, appendTag } from './constants.js';
 import { COLOR_PALETTE, SHADES, COLOR_NAME_OVERRIDES } from './colors.js';
 import { MATERIAL_PALETTE } from './materials.js';
 
@@ -39,7 +39,7 @@ const MAKER_PREFIXES = [...new Set([
 
 // タグ先頭のメーカー修飾語を剥がしてベースタグを返す（lowercase）
 export function stripMakerBase(tagEn) {
-  let t = tagEn.trim().toLowerCase();
+  let t = tagKey(tagEn);
   if (/^inner .+ hair$/.test(t)) return 'inner hair';   // インナーカラー専用スロット
   if (/^.+ and .+ eyes$/.test(t)) return 'eyes';        // オッドアイ（red and blue eyes）
   let changed = true;
@@ -58,11 +58,8 @@ export function stripMakerBase(tagEn) {
 
 // text 内に en をベースとするメーカータグがあるか（en そのものは除く）
 export function isCoveredTag(text, en) {
-  const enL = en.trim().toLowerCase();
-  return splitTags(text).some(seg => {
-    const bare = bareTag(seg).toLowerCase();
-    return bare !== enL && stripMakerBase(bare) === enL;
-  });
+  const enL = tagKey(en);
+  return tagKeys(text).some(bare => bare !== enL && stripMakerBase(bare) === enL);
 }
 
 // タグボタンの選択表示：直接選択 or メーカータグにカバーされていれば ON
@@ -70,11 +67,8 @@ export const isTagActive = (text, en) => hasTag(text, en) || isCoveredTag(text, 
 
 // en 本体と、en をベースとするメーカータグをまとめて除去
 export function removeCoveringTags(text, en) {
-  const enL = en.trim().toLowerCase();
-  return splitTags(text).filter(seg => {
-    const bare = bareTag(seg).toLowerCase();
-    return bare !== enL && stripMakerBase(bare) !== enL;
-  }).join(', ');
+  const enL = tagKey(en);
+  return filterTags(text, bare => bare !== enL && stripMakerBase(bare) !== enL);
 }
 
 // メーカータグ適用（置き換え式）：
@@ -85,15 +79,14 @@ export function removeCoveringTags(text, en) {
 export function applyMakerTags(text, tags, extraRemove = []) {
   const tagArray = Array.isArray(tags) ? tags : [tags];
   if (!tagArray.length) return text;
-  const newSet = new Set(tagArray.map(t => t.trim().toLowerCase()));
+  const newSet = new Set(tagArray.map(tagKey));
   const bases  = new Set(tagArray.map(t => stripMakerBase(t)));
-  const extra  = new Set(extraRemove.map(t => t.trim().toLowerCase()));
-  const kept = splitTags(text).filter(seg => {
-    const bare = bareTag(seg).toLowerCase();
+  const extra  = new Set(extraRemove.map(tagKey));
+  const kept = filterTags(text, bare => {
     if (newSet.has(bare)) return false;
     if (extra.has(bare)) return false;
     if (bases.has(stripMakerBase(bare))) return false;
     return true;
-  }).join(', ');
+  });
   return tagArray.reduce((acc, t) => appendTag(acc, t, '1.0'), kept);
 }

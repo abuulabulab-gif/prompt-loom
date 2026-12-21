@@ -14,6 +14,7 @@ export function useAuth() {
   const [user, setUser] = useState(undefined); // undefined = still loading
 
   useEffect(() => {
+    let disposed = false;
     let unsub = () => {};
 
     (async () => {
@@ -27,10 +28,9 @@ export function useAuth() {
           console.warn('[auth] getRedirectResult failed:', e?.code);
         }
       }
-      unsub = onAuthStateChanged(fbAuth, u => setUser(u ?? null));
+      if (!disposed) unsub = onAuthStateChanged(fbAuth, u => setUser(u ?? null));
     })();
-
-    return () => unsub();
+    return () => { disposed = true; unsub(); };
   }, []);
 
   const signInWithGoogle = async () => {

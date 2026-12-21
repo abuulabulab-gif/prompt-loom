@@ -12,18 +12,27 @@ db.version(1).stores({
 
 const STATE_KEY = 'state';
 
-export async function loadState() {
-  try {
-    const row = await db.kv.get(STATE_KEY);
-    return row?.value ?? null;
-  } catch (e) {
-    console.error('loadState failed', e);
-    return null;
+// 保存単位は全キャラで1行。壊れた行を空の初期状態として扱うと、次の自動保存で元の行を失う。
+function checkState(state) {
+  const chars = state?.characters;
+  if (!Array.isArray(chars) || !chars.length || !chars.every(c =>
+    typeof c?.id === 'string' && Array.isArray(c.blocks) &&
+    c.blocks.every(b => typeof b?.id === 'string' && (b.text == null || typeof b.text === 'string'))
+  )) {
+    throw new Error('Invalid LOOM save data');
   }
+}
+
+export async function loadState() {
+  const row = await db.kv.get(STATE_KEY);
+  if (row === undefined) return null; // 初回起動だけ。取得エラーは呼び出し側で再試行を案内する。
+  checkState(row?.value);
+  return row.value;
 }
 
 export async function saveState(state) {
   try {
+    checkState(state);
     await db.kv.put({ key: STATE_KEY, value: state });
     return true;
   } catch (e) {

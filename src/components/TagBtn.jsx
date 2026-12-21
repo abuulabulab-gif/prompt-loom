@@ -1,4 +1,5 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect, useId } from "react";
+import { createPortal } from "react-dom";
 
 const SUPPORTS_HOVER = typeof window !== 'undefined'
   && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -15,6 +16,29 @@ export default function TagBtn({ tag, color, lang, isFav, active, analyzed, disa
   const setRef = el => { wrapRef.current = el; wrapperRef?.(el); };
   const longPressTimer = useRef(null);
   const longFired = useRef(false);
+  const hideTimer = useRef(null);
+  const tipId = useId();
+  useEffect(() => () => {
+    clearTimeout(longPressTimer.current);
+    clearTimeout(hideTimer.current);
+  }, []);
+  useEffect(() => {
+    if (!tipPos) return;
+    const dismiss = () => { setLongTip(false); setTipPos(null); };
+    const escape = e => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      dismiss();
+    };
+    window.addEventListener('scroll', dismiss, true);
+    window.addEventListener('resize', dismiss);
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('resize', dismiss);
+      window.removeEventListener('keydown', escape, true);
+    };
+  }, [tipPos]);
 
   const errorColor   = 'rgb(var(--c-red))';
   const softColor    = 'rgb(var(--warn-text))'; // amber — for level:'warn' conflicts
@@ -44,9 +68,14 @@ export default function TagBtn({ tag, color, lang, isFav, active, analyzed, disa
     : isFav                     ? 'rgb(var(--warn-text))'
     : 'rgb(var(--text) / 0.9)';
 
-  const calcTipPos = (rect) => {
-    const vw = window.innerWidth || 375;
-    return { x: Math.round(vw / 2), y: Math.round(rect.top) };
+  const calcTipPos = rect => {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const width = Math.min(320, vw - 32);
+    const above = rect.top > vh - rect.bottom;
+    return {
+      width, left: Math.max(16, Math.min(rect.left + (rect.width - width) / 2, vw - width - 16)),
+      ...(above ? { bottom: vh - rect.top + 8 } : { top: rect.bottom + 8 }),
+    };
   };
 
   const handleEnter = () => {
@@ -58,9 +87,12 @@ export default function TagBtn({ tag, color, lang, isFav, active, analyzed, disa
 
   // Long-press tooltip for touch devices
   const handleTouchStart = (_e) => {
-    if (!desc || !wrapRef.current) return;
+    clearTimeout(hideTimer.current);
+    clearTimeout(longPressTimer.current);
+    if (!desc || !wrapRef.current || disabled || selectMode) return;
     longFired.current = false;
     longPressTimer.current = setTimeout(() => {
+      if (!wrapRef.current) return;
       longFired.current = true;
       setTipPos(calcTipPos(wrapRef.current.getBoundingClientRect()));
       setLongTip(true);
@@ -70,7 +102,7 @@ export default function TagBtn({ tag, color, lang, isFav, active, analyzed, disa
     clearTimeout(longPressTimer.current);
     if (longFired.current) {
       // Long press fired — suppress the click so tag is NOT toggled
-      setTimeout(() => { setLongTip(false); setTipPos(null); longFired.current = false; }, 1800);
+      hideTimer.current = setTimeout(() => { setLongTip(false); setTipPos(null); longFired.current = false; }, 1800);
     }
   };
   const handleTouchMove = () => {
@@ -90,42 +122,26 @@ export default function TagBtn({ tag, color, lang, isFav, active, analyzed, disa
       onTouchStart={IS_TOUCH ? handleTouchStart : undefined}
       onTouchEnd={IS_TOUCH ? handleTouchEnd : undefined}
       onTouchMove={IS_TOUCH ? handleTouchMove : undefined}
+      onTouchCancel={handleTouchMove}
       style={{ background: bg, border: `1px solid ${bd}`, opacity: disabled ? 0.4 : 1, boxShadow: active && !selectMode ? `0 0 0 1px ${color}40` : 'none' }}
-      className="inline-flex items-center rounded-[0.3125rem] overflow-hidden transition-all duration-100"
+      className="loom-tag inline-flex items-center rounded-[0.3125rem] overflow-hidden transition-all duration-100"
     >
-      {/* Tooltip — position:fixed escapes parent overflow:hidden */}
-      {showTip && (
-        <div style={{
-          position: 'fixed',
-          left: '50%',
-          top: '50%',
-          transform: 'translate(-50%, -50%)',
-          zIndex: 9999,
-          background: 'rgba(6,8,18,0.97)',
-          border: '1px solid rgba(255,255,255,0.15)',
-          borderRadius: '0.875rem',
-          padding: '0.875rem 1.25rem 1rem',
-          width: '21.25rem',
-          maxWidth: 'calc(100vw - 2rem)',
-          pointerEvents: 'none',
-          boxShadow: '0 16px 48px rgba(0,0,0,0.7)',
-          whiteSpace: 'normal',
-          wordBreak: 'break-word',
-        }}>
-          <div style={{ fontSize: '0.6875rem', fontFamily: 'monospace', color: 'rgba(255,255,255,0.4)', letterSpacing: '0.08em', marginBottom: '0.5rem', textTransform: 'uppercase' }}>
-            {tag.en}
-          </div>
-          <div style={{ fontSize: '0.75rem', fontFamily: 'monospace', color: 'rgba(255,255,255,0.92)', lineHeight: 1.8 }}>
-            {lang === 'ja' ? desc.ja : desc.en}
-          </div>
-        </div>
+      {showTip && createPortal(
+        <div id={tipId} role="tooltip" style={tipPos} className="loom-tag-help">
+          <p>{lang === 'ja' ? tag.en : tag.ja}</p>
+          {lang === 'ja' ? desc.ja : desc.en}
+        </div>, document.body
       )}
       <button
-        disabled={disabled}
+        aria-describedby={showTip ? tipId : undefined}
+        onFocus={e => { if (e.target.matches(':focus-visible')) handleEnter(); }}
+        onBlur={handleLeave}
+        disabled={disabled || (selectMode && active)}
         aria-pressed={Boolean(selectMode ? selected : active)}
         onClick={(e) => {
           // Suppress click when a long-press tooltip just fired
           if (longFired.current) { e.preventDefault(); return; }
+          setTipPos(null);
           onInsert(e);
         }}
         title={
@@ -134,11 +150,11 @@ export default function TagBtn({ tag, color, lang, isFav, active, analyzed, disa
           (lang === 'ja' ? tag.en : tag.ja)
         }
         style={{ color: fg }}
-        className={`bg-transparent border-none cursor-pointer font-mono tracking-tight ${large ? 'px-2.5 py-1.5 text-[0.9375rem]' : 'px-[0.4375rem] py-[0.1875rem] text-xs'} ${(active || selected) ? 'font-bold' : 'font-normal'}`}
+        className={`bg-transparent border-none cursor-pointer font-mono tracking-tight ${large ? 'loom-tag-large px-2.5 py-1.5 text-[0.9375rem]' : 'px-[0.4375rem] py-[0.1875rem] text-xs'} ${(active || selected) ? 'font-bold' : 'font-normal'}`}
       >
         {conflict === 'error' ? '⚠ ' : conflict === 'warn' ? '〜 ' : (analyzed && !active && !selectMode) ? '◎ ' : ''}
         {!selectMode && active && '✓ '}
-        {selectMode && selected ? '☑ ' : selectMode ? '☐ ' : ''}
+        {selectMode && active ? '✓ ' : selected ? '☑ ' : selectMode ? '☐ ' : ''}
         {lang === 'ja' ? tag.ja : tag.en}
       </button>
       {onToggleFav && !selectMode && (active || isFav) && (

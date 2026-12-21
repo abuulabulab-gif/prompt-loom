@@ -1,4 +1,4 @@
-import { splitTags, bareTag } from './constants.js';
+import { tagKeys } from './constants.js';
 
 // Helper: generate multiple {tags,ja,en} pairs from one trigger → many targets
 // level: 'error' (default) = absolute conflict; 'warn' = unusual but not impossible
@@ -484,7 +484,7 @@ export const CONFLICT_RULES = [
 ];
 
 export const detectConflicts = text => {
-  const bares = splitTags(text).map(s => bareTag(s).toLowerCase());
+  const bares = tagKeys(text);
   const has = t => bares.includes(t.toLowerCase());
   // ★any は「最後の語が一致」でも当たり＝`white shirt`・`black kimono` も服として拾う
   const hasTail = t => { const w = t.toLowerCase(); return bares.some(x => x === w || x.endsWith(' ' + w)); };

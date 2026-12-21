@@ -1,138 +1,84 @@
-// デバッグチェック — 最近の変更を網羅的に確認
-import { test, expect } from '@playwright/test';
+import { test, expect, openEditor } from './local-app.js';
 
-test('LOOM 総合デバッグ', async ({ page }) => {
-  const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push(`CONSOLE: ${m.text()}`); });
-
-  await page.goto('http://localhost:5174/');
-  await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(800);
-
-  // ウェルカムモーダルを閉じる（ESCキー → ダメなら閉じるボタン）
-  const welcomeModal = page.locator('text=LOOMへようこそ').first();
-  if (await welcomeModal.isVisible()) {
+test('quick tools, filtered makers and random outfit tags', async ({ page }, testInfo) => {
+  await openEditor(page);
+  const shot = file => page.screenshot({ path: testInfo.outputPath(file) });
+  const tools = page.locator('.loom-tools');
+  const menu = tools.getByTitle('テンプレート・カラー・キャラ共演');
+  const face = page.locator('#block-face');
+  const outfit = page.locator('#block-outfit');
+  const output = page.locator('.loom-output');
+  const maker = page.locator('div.fixed').filter({ hasText: '生成されるタグ' });
+  const option = name => maker.getByRole('button', { name, exact: true });
+  const dismiss = async () => {
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(400);
+    await expect(maker).toHaveCount(0);
+  };
+  await shot('dbg-01-initial.png');
+
+  await menu.click();
+  await tools.getByRole('button', { name: /カラーメーカー/ }).click();
+  for (const label of ['髪全体', '前髪', '部分カラー', '爪', '背景カラー']) {
+    await expect(option(label)).toBeVisible();
   }
-  // モーダルが残っている場合は dismiss ボタンをクリック
-  const dismissBtn = page.locator('button:has-text("わかった"), button:has-text("Got it")').first();
-  if (await dismissBtn.isVisible()) {
-    await dismissBtn.click();
-    await page.waitForTimeout(400);
-  }
+  await shot('dbg-02-color-maker-full.png');
+  await option('髪全体').click();
+  await expect(option('グラデ')).toBeVisible();
+  await expect(option('ツートン')).toBeVisible();
+  await expect(option('マルチ')).toHaveCount(0);
+  await shot('dbg-03-hair-types.png');
+  await option('グラデ').click();
+  await expect(maker.getByText(/カラー①/)).toBeVisible();
+  await expect(maker.getByText(/カラー②/)).toBeVisible();
+  const gradient = 'gradient hair, blue hair, red hair';
+  await expect(maker.locator('code')).toHaveText(gradient);
+  await shot('dbg-04-gradient-dual.png');
+  await maker.getByRole('button', { name: /「髪全体」ブロックに追加/ }).click();
+  await dismiss();
+  await expect(face.locator('textarea')).toHaveValue(new RegExp(gradient));
+  await expect(output).toContainText(gradient);
 
-  // ── 1. 基本表示 ────────────────────────────────────────────────
-  await page.screenshot({ path: 'audit-shots/dbg-01-initial.png' });
-  console.log('1. 初期表示');
+  await face.getByTitle('カラーメーカーで色を追加').click();
+  await expect(option('瞳')).toBeVisible();
+  await expect(option('爪')).toHaveCount(0);
+  await expect(option('背景カラー')).toHaveCount(0);
+  await shot('dbg-05-block-color-filtered.png');
+  await dismiss();
 
-  // ── 2. QuickMenu からカラーメイカー（全項目）─────────────────
-  const headerToolBtn = page.locator('button[title*="テンプレート"], button[title*="Template"]').first();
-  if (await headerToolBtn.isVisible()) {
-    await headerToolBtn.click();
-    await page.waitForTimeout(300);
-    const colorItem = page.locator('text=🎨').first();
-    if (await colorItem.isVisible()) {
-      await colorItem.click();
-      await page.waitForTimeout(400);
+  await face.getByTitle('特徴メーカーで特徴を追加').click();
+  await expect(maker.getByText(/パーツ$/)).toBeVisible();
+  await expect(option('眼鏡')).toHaveCount(0);
+  await dismiss();
+  await menu.click();
+  await tools.getByRole('button', { name: /特徴メーカー/ }).click();
+  await maker.getByRole('button', { name: /小物・アクセ/ }).click();
+  await expect(maker.getByRole('button', { name: /^(眼鏡|サングラス)$/ })).toHaveText(['眼鏡', 'サングラス']);
+  await option('眼鏡').click();
+  await expect(option('ノーマル')).toBeVisible();
+  await option('アンダーリム').click();
+  await option('着用中').click();
+  await expect(maker.locator('code')).toHaveText('under-rim glasses');
+  await shot('dbg-06-feature-glasses.png');
+  await maker.getByRole('button', { name: /「衣装」ブロックに追加/ }).click();
+  await dismiss();
+  await expect(outfit.locator('textarea')).toHaveValue('under-rim glasses');
+  await expect(output).toContainText('under-rim glasses');
 
-      const hasHairFull  = await page.locator('button:has-text("髪全体")').first().isVisible();
-      const hasFrontHair = await page.locator('button:has-text("前髪")').first().isVisible();
-      const hasPartial   = await page.locator('button:has-text("部分カラー")').first().isVisible();
-      console.log(`2. カラーメイカー全項目: 髪全体=${hasHairFull} 前髪=${hasFrontHair} 部分カラー=${hasPartial}`);
-      await page.screenshot({ path: 'audit-shots/dbg-02-color-maker-full.png' });
+  const confirmed = page.waitForEvent('dialog').then(async dialog => {
+    const message = dialog.message();
+    await dialog.accept();
+    return message;
+  });
+  await page.getByRole('button', { name: 'おまかせ', exact: true }).click();
+  expect(await confirmed).toContain('おまかせ');
+  const picked = page.getByText('抽選', { exact: true }).first();
+  await expect(picked).toBeVisible();
+  await picked.scrollIntoViewIfNeeded();
+  await shot('dbg-07-random-dice.png');
 
-      // 髪全体 → カラータイプ確認
-      if (hasHairFull) {
-        await page.locator('button:has-text("髪全体")').first().click();
-        await page.waitForTimeout(200);
-        const hasGrade   = await page.locator('button:has-text("グラデ")').isVisible();
-        const hasTwotone = await page.locator('button:has-text("ツートン")').isVisible();
-        const hasMulti   = await page.locator('button:has-text("マルチ")').isVisible();
-        console.log(`3. カラータイプ: グラデ=${hasGrade} ツートン=${hasTwotone} マルチ(削除済)=${hasMulti}`);
-        await page.screenshot({ path: 'audit-shots/dbg-03-hair-types.png' });
-
-        // グラデ → 2色ピッカー確認
-        if (hasGrade) {
-          await page.locator('button:has-text("グラデ")').click();
-          await page.waitForTimeout(200);
-          const hasColor2 = await page.locator('text=カラー②').isVisible();
-          console.log(`4. グラデ2色ピッカー: ${hasColor2}`);
-          await page.screenshot({ path: 'audit-shots/dbg-04-gradient-dual.png' });
-        }
-      }
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(200);
-    }
-  }
-
-  // ── 3. 顔ブロック 🎨 → 絞り込み確認 ─────────────────────────
-  const blockColorBtns = page.locator('button[title*="カラーメイカー"]');
-  const blockColorCount = await blockColorBtns.count();
-  console.log(`5. ブロックの🎨ボタン数: ${blockColorCount}`);
-  if (blockColorCount > 0) {
-    await blockColorBtns.first().click();
-    await page.waitForTimeout(400);
-    const hasSkin = await page.locator('button:has-text("肌")').isVisible();
-    console.log(`   顔ブロック経由で「肌」が見える(見えないはず): ${hasSkin}`);
-    await page.screenshot({ path: 'audit-shots/dbg-05-block-color-filtered.png' });
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-  }
-
-  // ── 4. 特徴メーカー ────────────────────────────────────────────
-  const featureBtns = page.locator('button[title*="特徴メーカー"]');
-  const featureCount = await featureBtns.count();
-  console.log(`6. ブロックの🎯ボタン数: ${featureCount}`);
-  if (featureCount > 0) {
-    await featureBtns.first().click();
-    await page.waitForTimeout(400);
-    const accessTab = page.locator('button:has-text("小物・アクセ")').first();
-    if (await accessTab.isVisible()) {
-      await accessTab.click();
-      await page.waitForTimeout(200);
-      const glassesBtn = page.locator('button:has-text("眼鏡")').first();
-      if (await glassesBtn.isVisible()) {
-        await glassesBtn.click();
-        await page.waitForTimeout(200);
-        const hasNormal   = await page.locator('button:has-text("ノーマル")').isVisible();
-        const hasUnderRim = await page.locator('button:has-text("アンダーリム")').isVisible();
-        console.log(`7. 眼鏡種類ステップ: ノーマル=${hasNormal} アンダーリム=${hasUnderRim}`);
-        // 眼鏡サングラスの順序確認
-        const partBtns = await page.locator('button:has-text("眼鏡"), button:has-text("サングラス")').allTextContents();
-        console.log(`   パーツ順序: ${JSON.stringify(partBtns)}`);
-        await page.screenshot({ path: 'audit-shots/dbg-06-feature-glasses.png' });
-      }
-    }
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-  }
-
-  // ── 5. ランダム生成 → 🎲マーカー確認 ────────────────────────
-  const randomBtn = page.locator('button[title*="ランダム"], button[title*="random"]').first();
-  if (await randomBtn.isVisible()) {
-    page.once('dialog', d => d.accept());
-    await randomBtn.click();
-    await page.waitForTimeout(1500);
-    const diceMarkers = page.locator('text=🎲');
-    const diceCount = await diceMarkers.count();
-    console.log(`8. ランダム生成後🎲マーカー数: ${diceCount}`);
-    await page.screenshot({ path: 'audit-shots/dbg-07-random-dice.png' });
-  }
-
-  // ── 6. 衣装ブロック確認（レッグウェア・服装スタイル）─────────
-  const outfitBlock = page.locator('text=衣装').first();
-  if (await outfitBlock.isVisible()) {
-    await page.screenshot({ path: 'audit-shots/dbg-08-outfit-block.png' });
-    console.log('9. 衣装ブロック表示確認');
-  }
-
-  // ── 7. JS エラー ─────────────────────────────────────────────
-  console.log(`\nJSエラー数: ${errors.length}`);
-  errors.slice(0, 5).forEach(e => console.log('  ❌', e));
-  if (errors.length > 0) {
-    throw new Error(`${errors.length}件のJSエラーが発生:\n${errors.slice(0,3).join('\n')}`);
-  }
-  console.log('✅ JSエラーなし');
+  const style = outfit.getByRole('button', { name: /服装スタイル/ });
+  await style.scrollIntoViewIfNeeded();
+  await expect(style).toBeInViewport();
+  await expect(outfit.getByRole('button', { name: /レッグウェア \(/ })).toBeVisible();
+  await shot('dbg-08-outfit-block.png');
 });

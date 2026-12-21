@@ -625,23 +625,10 @@ export const uid = () => Math.random().toString(36).slice(2, 8);
 export const tt  = (en, ja) => ({ en, ja });
 export const ttr = (en, ja) => ({ en, ja, rareInRandom: true }); // rare in random pick (~20% weight)
 
-export const fmtTag    = (en, str) => str === '1.0' ? en : `(${en}:${str})`;
-export const appendTag = (cur, en, str) => {
-  if (hasTag(cur, en)) return cur; // 同一タグの2重追加を防止（メーカー経由・手動共通）
-  const f = fmtTag(en, str);
-  const b = cur.trimEnd();
-  return b ? (b.endsWith(',') ? b + ' ' + f : b + ', ' + f) : f;
-};
-export const countTags = t => t.split(',').map(s => s.trim()).filter(Boolean).length;
-export const splitTags = t => t.split(',').map(s => s.trim()).filter(Boolean);
-export const bareTag   = seg => {
-  const m = seg.match(/^\(\s*(.+?)\s*:\s*[\d.]+\s*\)$/);
-  if (m) return m[1].trim();
-  return seg.replace(/^\(+|\)+$/g, '').trim();
-};
-export const hasTag    = (text, en) => splitTags(text).some(seg => bareTag(seg).toLowerCase() === en.toLowerCase());
-export const removeTag = (text, en) => splitTags(text).filter(seg => bareTag(seg).toLowerCase() !== en.toLowerCase()).join(', ');
-export const toggleTag = (text, en, str) => hasTag(text, en) ? removeTag(text, en) : appendTag(text, en, str);
+export {
+  splitTags, bareTag, tagNames, tagKey, tagKeys, countTags, hasTag, filterTags, removeTag,
+  fmtTag, groupTags, appendTag, toggleTag, dedupeTags, stripWeights, toNaiWeights,
+} from '../utils/tags.js';
 
 export const deep = x => JSON.parse(JSON.stringify(x));
 export const fmtTime = ts => {
@@ -655,8 +642,6 @@ export const downloadJSON = (data, name) => {
   a.href = u; a.download = name; a.click();
   URL.revokeObjectURL(u);
 };
-export const stripWeights   = t => t.replace(/\(([^:()]+):[\d.]+\)/g, '$1');
-export const toNaiWeights   = t => t.replace(/\(([^:()]+):([\d.]+)\)/g, '{$1:$2}');
 export const clampW = v => {
   let n = Math.round(v * 100) / 100;
   if (n < 0.1) n = 0.1;

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  appendTag, hasTag, removeTag, splitTags, bareTag,
+  appendTag, hasTag, removeTag, filterTags, tagNames, tagKeys,
   OPTIONAL_CAT_NAMES, RARE_OPT_CAT_NAMES, BLOCK_RANDOM_RULES, SPECIES_PARTS_MAP, RANDOM_EXCLUDE_TAGS,
   TIER3_TAGS, TIER2_BLOCK_IDS, RANDOM_EXCLUSION_RULES, RANDOM_COMBO_RULES,
   CHARDESIGN_MODE_CONFIG, ILLUST_MODE_CONFIG, WEAPON_TAGS, WEAPON_PICK_PROB, HAND_POSE_TAGS, KEMONOMIMI_PAIRS,
@@ -212,19 +212,16 @@ function reconcileGeneratedTags(blockMap, fixedIds) {
     if (!b.text) continue;
     if (b.locked) {
       // 手入力同士は変えない。モードの固定語はユーザー指定より下の優先度で扱う。
-      for (const seg of splitTags(b.text)) reserveTag(bareTag(seg), excluded, false);
+      for (const tag of tagKeys(b.text)) reserveTag(tag, excluded, false);
     } else if (fixedIds?.has(b.id)) defaults.push(b);
     else generated.push(b);
   }
   for (const b of [...defaults, ...generated]) {
-    const tags = splitTags(b.text);
-    const kept = tags.filter(seg => {
-      const tag = bareTag(seg).toLowerCase();
+    b.text = filterTags(b.text, tag => {
       if (excluded.has(tag)) return false;
       reserveTag(tag, excluded, false);
       return true;
     });
-    if (kept.length !== tags.length) b.text = kept.join(', ');
   }
 }
 
@@ -327,7 +324,7 @@ function applyIllustSoftPenalties(blockMap) {
   const allTags = new Set();
   for (const [, b] of blockMap) {
     if (!b.text) continue;
-    for (const seg of splitTags(b.text)) allTags.add(bareTag(seg).toLowerCase());
+    for (const tag of tagKeys(b.text)) allTags.add(tag);
   }
 
   // extreme/face close-up時: 体型・胸・全身ポーズ・遠景背景をSoft Penalty（70%確率で除去）
@@ -335,12 +332,10 @@ function applyIllustSoftPenalties(blockMap) {
   if (hasStrongCloseUp) {
     for (const [id, b] of blockMap) {
       if (!b.text || b.locked) continue;
-      const segs = splitTags(b.text);
-      const filtered = segs.filter(seg =>
-        !ILLUST_MODE_CONFIG.closeupSoftPenaltyTags.has(bareTag(seg).toLowerCase()) || Math.random() > 0.70
+      const filtered = filterTags(b.text, tag =>
+        !ILLUST_MODE_CONFIG.closeupSoftPenaltyTags.has(tag) || Math.random() > 0.70
       );
-      if (filtered.length !== segs.length)
-        blockMap.set(id, { ...b, text: filtered.join(', ') });
+      if (filtered !== b.text) blockMap.set(id, { ...b, text: filtered });
     }
   }
 
@@ -348,9 +343,8 @@ function applyIllustSoftPenalties(blockMap) {
   const sexyPicked = [];
   for (const [id, b] of blockMap) {
     if (!b.text || b.locked) continue;
-    for (const seg of splitTags(b.text)) {
-      const tag = bareTag(seg).toLowerCase();
-      if (ILLUST_MODE_CONFIG.subtleSexyTags.has(tag)) sexyPicked.push({ id, tag: bareTag(seg) });
+    for (const tag of tagKeys(b.text)) {
+      if (ILLUST_MODE_CONFIG.subtleSexyTags.has(tag)) sexyPicked.push({ id, tag });
     }
   }
   if (sexyPicked.length > 1) {
@@ -380,7 +374,7 @@ function applyIllustSoftPenalties(blockMap) {
 function applyComboRules(blockMap, fixedBlockIds = null) {
   const allPicked = [];
   for (const [, block] of blockMap) {
-    splitTags(block.text || '').forEach(seg => allPicked.push(bareTag(seg).toLowerCase()));
+    allPicked.push(...tagKeys(block.text || ''));
   }
   for (const rule of RANDOM_COMBO_RULES) {
     if (!allPicked.includes(rule.trigger.toLowerCase())) continue;
@@ -598,11 +592,7 @@ function enforceHardLine(blockMap) {
   if (!young) return;
   for (const [id, b] of blockMap) {
     if (!b.text || b.locked) continue;
-    let text = b.text;
-    for (const seg of splitTags(text)) {
-      const tag = bareTag(seg);
-      if (HARD_LINE_SEXUAL.has(tag.toLowerCase())) text = removeTag(text, tag);
-    }
+    const text = filterTags(b.text, tag => !HARD_LINE_SEXUAL.has(tag));
     if (text !== b.text) blockMap.set(id, { ...b, text });
   }
 }
@@ -702,7 +692,7 @@ export function weaveRandomCharacter(c, mode) {
       // 後ろに並べたロックも最初から候補に反映。カスタム欄には抽選元がない。
       for (const b of c.blocks) {
         if (!(b.locked || b.isCustomBlock) || b.enabled === false || b.id === 'negative') continue;
-        for (const seg of splitTags(b.text || '')) reserveTag(bareTag(seg), globalExcluded);
+        for (const tag of tagKeys(b.text || '')) reserveTag(tag, globalExcluded);
       }
 
       const newBlocks = c.blocks.map(block => {
@@ -789,7 +779,7 @@ export function weaveRandomCharacter(c, mode) {
                 text = cleanupAnimalParts(text, picks, speciesCat, block.strength, HYBRID_CHANCE_CHARDESIGN);
                 text = reconcileGenderSpecies(text, block.strength);
                 if (!hasTag(text, 'solo')) text = appendTag(text, 'solo', block.strength);
-                const added = splitTags(text).map(bareTag).filter(en => en && !hasTag(textBefore, en) && !picks.some(p => p.en.toLowerCase() === en.toLowerCase()));
+                const added = tagNames(text).filter(en => en && !hasTag(textBefore, en) && !picks.some(p => p.en.toLowerCase() === en.toLowerCase()));
                 const allPicks = added.length ? [...picks, ...added.map(en => ({ en, ja: en }))] : picks;
                 newBlock = { ...block, text, enabled: true, collapsed: false, lastRandomPicks: allPicks };
               } else {
@@ -821,7 +811,7 @@ export function weaveRandomCharacter(c, mode) {
             text = cleanupAnimalParts(text, picks, speciesCat, block.strength, HYBRID_CHANCE_ILLUST);
             text = reconcileGenderSpecies(text, block.strength);
             if (!hasTag(text, 'solo')) text = appendTag(text, 'solo', block.strength);
-            const added = splitTags(text).map(bareTag).filter(en => en && !hasTag(textBefore, en) && !picks.some(p => p.en.toLowerCase() === en.toLowerCase()));
+            const added = tagNames(text).filter(en => en && !hasTag(textBefore, en) && !picks.some(p => p.en.toLowerCase() === en.toLowerCase()));
             picks = added.length ? [...picks, ...added.map(en => ({ en, ja: en }))] : picks;
           }
           // メイク補助表現（illust モード: 基本表情 → 物理演出の自動ペア付与）
@@ -891,8 +881,7 @@ export function weaveRandomCharacter(c, mode) {
       const fixedIds = mode === 'chardesign' ? CHARDESIGN_MODE_CONFIG.fixedBlocks : null;
       for (const [, src] of blockMap) {
         if (!src.text) continue;
-        for (const seg of splitTags(src.text)) {
-          const tag  = bareTag(seg).toLowerCase();
+        for (const tag of tagKeys(src.text)) {
           const excls = RANDOM_EXCLUSION_RULES.get(tag);
           if (!excls) continue;
           for (const [tgtId, tgt] of blockMap) {

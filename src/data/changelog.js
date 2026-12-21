@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.12.6',
+    ja: '選んだタグの強さをその場で確認し、重ねて強調せずに組み立てられます。キャラを切り替えてもノートの下書きが混ざらず、履歴からピン留めとカスタムブロックも復元できます。保存データの読み込みに失敗したときは上書きを止めます。',
+    en: 'See tag weights as you work and avoid duplicate emphasis. Note drafts stay with each character, history restores pins and custom blocks, and failed reads no longer trigger overwrites.',
+  },
+  {
     v: 'v2.12.5',
     ja: '衣装や背景の3案をPCでは横に並べ、スマホでは番号で切り替えて比較できます。ロック中の構図などを保ち、自然文を表示中はその文章をコピーします。',
     en: 'Compare three variations side by side or switch by number on mobile. Locked blocks stay unchanged, and Copy now uses the visible tags or prose.',

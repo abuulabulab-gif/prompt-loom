@@ -1,4 +1,4 @@
-import { splitTags, bareTag } from '../data/constants.js';
+import { tagNames, tagKey } from '../data/constants.js';
 import { resolveColorLabel } from '../data/colors.js';
 import { resolveFeatureLabel } from '../data/features.js';
 import { resolveMaterialLabel } from '../data/materials.js';
@@ -6,18 +6,19 @@ import { resolveExtraLabel, resolveCatLabel } from '../data/extraTags.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 export function getTagLabels(blockText, cats) {
-  const active = splitTags(blockText).map(bareTag).filter(Boolean);
+  const active = tagNames(blockText);
   const allDefs = cats.flatMap(c => c.t);
   // ColorMaker生成タグ（light pink hair等）はresolveColorLabelで日本語変換、それ以外はenをfallback
-  return active.map(en =>
-    allDefs.find(d => d.en.toLowerCase() === en.toLowerCase())
-    || resolveColorLabel(en)
-    || resolveFeatureLabel(en)
-    || resolveMaterialLabel(en)
-    || resolveExtraLabel(en)
-    || resolveCatLabel(en)
-    || { en, ja: en }
-  );
+  return active.map(en => {
+    const key = tagKey(en);
+    return allDefs.find(d => d.en.toLowerCase() === key)
+      || resolveColorLabel(key)
+      || resolveFeatureLabel(key)
+      || resolveMaterialLabel(key)
+      || resolveExtraLabel(key)
+      || resolveCatLabel(key)
+      || { en, ja: en };
+  });
 }
 
 function getBlock(blocks, id) {

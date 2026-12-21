@@ -23,7 +23,8 @@ for (const e of CHANGELOG) {
   fresh.push(e);
 }
 
-const today = new Date().toISOString().slice(0, 10);
+// 日本時間の午前中も日誌と同じ日付で転記する。
+const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
 if (fresh.length) {
   // ヘッダブロック（最初の "---" 行）の直後に、新しい順のまま挿入
   const cut = md.indexOf('\n---\n');
@@ -31,10 +32,7 @@ if (fresh.length) {
   const insertAt = cut + '\n---\n'.length;
   const body = fresh.map(e => `\n## ${e.v} — ${today}\n\n${e.ja}\n\n---\n`).join('');
   md = md.slice(0, insertAt) + body + md.slice(insertAt);
+  md = md.replace(/> 最終更新: [\d-]+/, `> 最終更新: ${today}`);
+  writeFileSync(roadmapPath, md.replace(/\n/g, eol));
 }
-
-// 最終更新日
-md = md.replace(/> 最終更新: [\d-]+/, `> 最終更新: ${today}`);
-
-writeFileSync(roadmapPath, md.replace(/\n/g, eol));
 console.log(fresh.length ? `OK ${fresh.map(e => e.v).join(', ')} を転記した` : 'OK 転記する新しい版はない');

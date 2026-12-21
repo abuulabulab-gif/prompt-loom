@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { STRENGTHS, uid, appendTag, countTags, hasTag, toggleTag, clampW, removeTag, splitTags, bareTag, OPTIONAL_CAT_NAMES, RARE_OPT_CAT_NAMES, BLOCK_RANDOM_RULES, TIER3_TAGS, RANDOM_EXCLUDE_TAGS, RANDOM_EXCLUSION_RULES, WEAPON_TAGS, WEAPON_PICK_PROB, HAND_POSE_TAGS, TAG_PAIR_COMBOS, TAG_SPECIES_COMBOS } from "../data/constants.js";
+import { STRENGTHS, uid, appendTag, countTags, hasTag, toggleTag, clampW, removeTag, splitTags, bareTag, dedupeTags, tagKey, tagKeys, groupTags, OPTIONAL_CAT_NAMES, RARE_OPT_CAT_NAMES, BLOCK_RANDOM_RULES, TIER3_TAGS, RANDOM_EXCLUDE_TAGS, RANDOM_EXCLUSION_RULES, WEAPON_TAGS, WEAPON_PICK_PROB, HAND_POSE_TAGS, TAG_PAIR_COMBOS, TAG_SPECIES_COMBOS } from "../data/constants.js";
 import { CONFLICT_MAP } from "../data/conflicts.js";
 import { EXPRESSION_PRESETS, ALL_EXPR_TAGS } from "../data/expressions.js";
 import { NEG_PRESETS } from "../data/negSuggestions.js";
@@ -101,7 +101,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
 
   const handleChipJump = (bare) => {
     const bareLower = bare.toLowerCase();
-    const targetCat = block.cats.find(cat => cat.t.some(t => t.en.toLowerCase() === bareLower));
+    const targetCat = block.cats.find(cat => cat.t.some(t => tagKey(t.en) === bareLower));
     if (!targetCat) return;
     if (!isCatOpen(targetCat)) {
       onUpdate({ catStates: { ...(block.catStates || {}), [targetCat.id]: true } });
@@ -129,6 +129,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
   };
 
   const isLocked = block.locked;
+  const effectiveText = useMemo(() => dedupeTags(block.text || ''), [block.text]);
   const allTags = block.cats.flatMap(c => c.t);
   // Only show random picks that are still present in block.text (auto-clears when tag is removed)
   const displayPicks = (block.lastRandomPicks || []).filter(t => hasTag(block.text, t.en));
@@ -166,6 +167,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
     if (isLocked) return;
     navigator.vibrate?.(8);
     if (selectMode) {
+      if (hasTag(block.text, en)) return;
       setSelectedTags(prev => prev.includes(en) ? prev.filter(x => x !== en) : [...prev, en]);
       return;
     }
@@ -201,11 +203,12 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
 
     onUpdate({ text: newText });
   };
+  // Preview only what will be appended. Existing tags keep their original weights.
+  const newSelections = selectedTags.filter(tag => !hasTag(block.text, tag));
+  const groupPreview = newSelections.length >= 2 ? groupTags(newSelections, block.strength) : '';
   const applyGroup = () => {
-    if (selectedTags.length < 2) return;
-    const inner = selectedTags.join(', ');
-    const grouped = block.strength === '1.0' ? `(${inner})` : `(${inner}:${block.strength})`;
-    onUpdate({ text: appendTag(block.text, grouped, '1.0') });
+    if (isLocked || !groupPreview) return;
+    onUpdate({ text: appendTag(block.text, groupPreview, '1.0') });
     setSelectedTags([]); setSelectMode(false);
   };
   const adjustWeight = delta => {
@@ -222,7 +225,9 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
         transform: CSS.Transform.toString(transform),
         transition,
       }}
-      {...attributes}
+      onKeyDownCapture={e => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) e.stopPropagation();
+      }}
       className={`bg-surface border border-line border-l-[3px] rounded-card overflow-hidden mb-1.5 transition-opacity duration-200${block.enabled === false ? ' opacity-45' : ''}${isDragging ? ' shadow-2xl opacity-60 z-[999]' : ''}`}
     >
       {/* ── Header ─────────────────────────────────────────── */}
@@ -234,6 +239,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
         <div className={`flex items-center gap-1.5 ${isMobile ? 'w-full' : 'flex-1 min-w-[8.125rem]'}`}>
         {/* Drag handle */}
         <button
+          {...attributes}
           {...listeners}
           title={lang === 'ja' ? 'ドラッグで並べ替え' : 'Drag to reorder'}
           className="bg-transparent border-none text-dim cursor-grab active:cursor-grabbing px-1 py-0.5 flex-shrink-0 text-sm leading-none select-none touch-none"
@@ -245,6 +251,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
             {['▲', '▼'].map((a, i) => (
               <button key={a}
                 onClick={() => onMove(i === 0 ? -1 : 1)}
+                aria-label={lang === "ja" ? (i ? "下へ移動" : "上へ移動") : (i ? "Move down" : "Move up")}
                 disabled={i === 0 ? isFirst : isLast}
                 className={`bg-transparent border-none px-0.5 text-[0.625rem] leading-[1.2] cursor-pointer disabled:cursor-default ${(i === 0 ? isFirst : isLast) ? 'text-dim' : 'text-muted'}`}
               >{a}</button>
@@ -300,14 +307,14 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
               className="text-[0.8125rem] font-bold bg-bg rounded-[0.3125rem] px-1.5 py-[0.0625rem] outline-none text-fg flex-1 min-w-0 font-mono"
             />
           ) : (
-            <span
+            <button type="button"
               onClick={() => { setNameInput(block.name); setEditingName(true); }}
               title={lang === 'ja' ? 'クリックで名前を変更' : 'Click to rename'}
-              className={`${focusMode ? 'text-base' : 'text-[0.8125rem]'} font-bold flex-1 min-w-0 leading-snug break-words cursor-text group ${isLocked ? 'text-muted' : 'text-fg'}`}
+              className={`${focusMode ? 'text-base' : 'text-[0.8125rem]'} font-bold flex-1 min-w-0 leading-snug break-words text-left group ${isLocked ? 'text-muted' : 'text-fg'}`}
             >
               {lang === 'ja' ? block.name : block.nameEn}
-              <span className="ml-1 text-[0.625rem] text-dim opacity-0 group-hover:opacity-100 transition-opacity">✎</span>
-            </span>
+              <span className="ml-1 text-[0.625rem] text-dim group-hover:text-accent transition-opacity">✎</span>
+            </button>
           )
         ) : (
           <span
@@ -323,7 +330,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
         </div>{/* END LEFT group */}
 
         {/* RIGHT: action buttons — never shrink, right-align when wrapping to 2nd row */}
-        <div className="flex flex-wrap max-w-full justify-end items-center gap-1.5 ml-auto">
+        <div className="loom-block-actions flex flex-wrap max-w-full justify-end items-center gap-1.5 ml-auto">
         {/* Analyze match badge */}
         {analyzedCount > 0 && (
           <span className="text-[0.5625rem] font-mono font-bold px-[0.3125rem] py-0.5 rounded flex-shrink-0"
@@ -347,7 +354,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
             style={{ background: blockColor + '20', border: `1px solid ${blockColor}70`, color: blockColor }}
             className={`inline-flex items-center font-mono font-bold rounded flex-shrink-0 ${focusMode ? 'text-[0.8125rem] px-2 py-[0.1875rem] h-[1.875rem]' : 'text-[0.625rem] px-[0.3125rem] py-0.5 h-[1.375rem]'}`}
           >
-            {countTags(block.text)}{lang === 'ja' ? 'タグ' : 't'}
+            {countTags(effectiveText)}{lang === 'ja' ? 'タグ' : 't'}
           </span>
         )}
 
@@ -584,7 +591,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
           {/* ── Unified active-tag panel ──────────────────────── */}
           {(() => {
             if (!block.text) return null;
-            const activeTags = splitTags(block.text);
+            const activeTags = splitTags(effectiveText);
             if (activeTags.length === 0) return null;
             const randomPickSet = new Set(
               (block.lastRandomPicks || [])
@@ -602,7 +609,8 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
 
             const renderChip = (raw, idx) => {
               const bare         = bareTag(raw);
-              const bareLower    = bare.toLowerCase();
+              const bareLower = tagKey(raw);
+              const weight = raw !== bare ? raw.match(/:([-+\d.]+)\s*[)}]$/)?.[1] : null;
               const isJumpable   = enToJa.has(bareLower);
               const colorInfo    = !isJumpable ? resolveColorLabel(bare)    : null;
               const featureInfo  = !isJumpable ? resolveFeatureLabel(bare)  : null;
@@ -614,16 +622,16 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
               const label        = lang === 'ja'
                 ? (enToJa.get(bareLower) ?? colorInfo?.ja ?? featureInfo?.ja ?? materialInfo?.ja ?? extraInfo?.ja ?? resolveCatLabel(bare)?.ja ?? bare)
                 : bare;
+              const jump = isJumpable ? () => handleChipJump(bareLower) : openMaker;
+              const action = isJumpable ? (lang === 'ja' ? 'タグへ移動' : 'Jump to tag') : (lang === 'ja' ? 'メーカーを開く' : 'Open maker');
+              const labelText = <>{makerIcon && <span aria-hidden="true">{makerIcon} </span>}{label}
+                {weight && <strong className="ml-1 tabular-nums">×{weight}</strong>}</>;
               return (
-                <span
-                  key={idx}
-                  onClick={isJumpable ? () => handleChipJump(bare) : (openMaker || undefined)}
-                  title={isJumpable ? (lang === 'ja' ? 'クリックでジャンプ' : 'Click to jump') : (makerIcon ? (openMaker ? (lang === 'ja' ? 'クリックでメーカーを開く' : 'Click to open maker') : (lang === 'ja' ? 'メーカーで追加' : 'Added via maker')) : undefined)}
-                  style={{ background: blockColor + '15', border: `1px solid ${blockColor}50`, color: blockColor }}
-                  className={`inline-flex items-center gap-[0.1875rem] rounded font-mono ${focusMode ? 'px-2 py-[0.1875rem] text-xs' : 'px-1.5 py-0.5 text-[0.6875rem]'}${isJumpable ? ' cursor-pointer underline underline-offset-2 decoration-1' : openMaker ? ' cursor-pointer underline underline-offset-2 decoration-dashed decoration-1' : ''}`}
-                >
-                  {makerIcon && <span className="opacity-70 text-[0.5625rem] leading-none">{makerIcon}</span>}
-                  {label}
+                <span key={idx} title={raw} className="loom-chip" style={{ '--chip-color': blockColor }}>
+                  {jump ? <button onClick={jump} title={action} aria-label={label + ' · ' + action}>{labelText}</button>
+                    : <span>{labelText}</span>}
+                  {!isLocked && <button className="loom-chip-clear" onClick={() => onUpdate({ text: removeTag(block.text, raw) })}
+                    aria-label={lang === 'ja' ? label + 'を外す' : 'Remove ' + label}>×</button>}
                 </span>
               );
             };
@@ -633,7 +641,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
                 {randomTags.length > 0 && (
                   <div className="flex items-center flex-wrap gap-1">
                     <span className={`text-muted font-mono font-semibold flex-shrink-0 ${focusMode ? 'text-[0.6875rem]' : 'text-[0.625rem]'}`}>
-                      🎲 {lang === 'ja' ? '追加:' : 'added:'}
+                      {lang === 'ja' ? '抽選' : 'Random'}
                     </span>
                     {randomTags.map(renderChip)}
                     <button
@@ -646,7 +654,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
                 {manualTags.length > 0 && (
                   <div className="flex items-center flex-wrap gap-1">
                     <span className={`text-muted font-mono font-semibold flex-shrink-0 ${focusMode ? 'text-[0.6875rem]' : 'text-[0.625rem]'}`}>
-                      👤 {lang === 'ja' ? '追加:' : 'added:'}
+                      {lang === 'ja' ? '選択中' : 'Selected'}
                     </span>
                     {manualTags.map(renderChip)}
                   </div>
@@ -658,8 +666,8 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
           {/* Strength + controls row */}
           <div className="my-[0.5625rem] mb-[0.6875rem]">
             <div className={isMobile ? 'relative' : undefined}>
-            <div className={`flex items-center ${isMobile ? 'flex-wrap gap-1 whitespace-nowrap' : `flex-wrap ${isCompact ? 'gap-[0.1875rem]' : 'gap-[0.3125rem]'}`}`}>
-              <span className={`${focusMode ? 'text-[0.8125rem]' : 'text-[0.625rem]'} font-mono font-semibold text-muted`}>{lang === 'ja' ? '強度:' : 'Str:'}</span>
+            <div className={`loom-strength flex items-center ${isMobile ? 'flex-wrap gap-1 whitespace-nowrap' : `flex-wrap ${isCompact ? 'gap-[0.1875rem]' : 'gap-[0.3125rem]'}`}`}>
+              <span className={`${focusMode ? 'text-[0.8125rem]' : 'text-[0.625rem]'} font-mono font-semibold text-muted`}>{lang === 'ja' ? '次の強度' : 'Next weight'}</span>
 
               {(isMobile ? STRENGTHS.filter(s => s.v === '1.0' || s.v === '1.2') : STRENGTHS).map(s => (
                 <button key={s.v}
@@ -675,7 +683,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
               ))}
 
               {/* ±0.05 fine adjust */}
-              <div className="flex items-center gap-0 ml-[0.1875rem]">
+              <div className="loom-stepper flex items-center gap-0 ml-[0.1875rem]">
                 <button disabled={isLocked} onClick={() => adjustWeight(-0.05)} title="-0.05"
                   className={`bg-transparent border border-dim text-muted rounded-[5px_0_0_5px] cursor-pointer disabled:cursor-default font-mono ${focusMode ? 'px-[0.5625rem] py-[0.3125rem] text-sm' : 'px-1.5 py-0.5 text-[0.6875rem]'}`}>−</button>
                 <span
@@ -690,6 +698,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
               <button
                 disabled={isLocked}
                 onClick={() => { setSelectMode(m => !m); setSelectedTags([]); }}
+                aria-pressed={selectMode}
                 title={lang === 'ja' ? '複数選択して括弧でまとめる' : 'Select multiple to group'}
                 style={{
                   background: selectMode ? blockColor + '22' : 'transparent',
@@ -711,8 +720,8 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
                     const excluded = new Set();
                     for (const other of (allBlocks || [])) {
                       if (other.id === block.id || other.enabled === false) continue;
-                      splitTags(other.text || '').forEach(seg => {
-                        const en = bareTag(seg).toLowerCase();
+                      tagKeys(other.text || '').forEach(en => {
+                        excluded.add(en);
                         const excl = RANDOM_EXCLUSION_RULES.get(en);
                         if (excl) excl.forEach(e => excluded.add(e.toLowerCase()));
                         const cfMap = CONFLICT_MAP.get(en);
@@ -720,7 +729,8 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
                       });
                     }
                     // Then add exclusions from this block's own baseText
-                    baseText.split(',').map(s => s.trim().toLowerCase()).filter(Boolean).forEach(en => {
+                    tagKeys(baseText).forEach(en => {
+                      excluded.add(en);
                       const excl = RANDOM_EXCLUSION_RULES.get(en);
                       if (excl) excl.forEach(e => excluded.add(e.toLowerCase()));
                       const cfMap = CONFLICT_MAP.get(en);
@@ -767,6 +777,7 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
                       if (!pick) return;
                       if (WEAPON_TAGS.has(pick.en.toLowerCase()) && Math.random() > WEAPON_PICK_PROB) return;
                       picks.push(pick);
+                      excluded.add(pick.en.toLowerCase());
                       if (WEAPON_TAGS.has(pick.en.toLowerCase())) {
                         HAND_POSE_TAGS.forEach(t => excluded.add(t.toLowerCase()));
                       }
@@ -799,16 +810,24 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
             </div>
 
             {/* Search — always on its own row for clean layout */}
-            <div className="flex items-center gap-1 rounded-md px-2 py-[0.1875rem] mt-1.5 bg-bg border border-line/50">
+            <div className="loom-local-search flex items-center gap-1 rounded-md px-2 py-[0.1875rem] mt-1.5 bg-bg border border-line/50">
               <span className="text-[0.625rem] text-muted">🔍</span>
               <input
                 value={search}
+                aria-label={lang === 'ja' ? block.name + 'のタグを検索' : 'Search ' + block.nameEn}
+                onKeyDown={e => {
+                  if (e.key === 'Escape' && search) { e.preventDefault(); setSearch(''); }
+                  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && searchResults.length === 1) {
+                    e.preventDefault();
+                    onTagClick(searchResults[0].en);
+                  }
+                }}
                 onChange={e => setSearch(e.target.value)}
                 placeholder={lang === 'ja' ? 'タグ検索...' : 'Search tags...'}
                 className={`bg-transparent border-none outline-none flex-1 font-mono text-fg ${focusMode ? 'text-sm' : 'text-[0.6875rem]'}`}
               />
               {search && (
-                <span onClick={() => setSearch('')} className="cursor-pointer text-[0.625rem] text-muted">×</span>
+                <button type="button" aria-label={lang === 'ja' ? '検索をクリア' : 'Clear search'} onClick={() => setSearch('')} className="w-7 h-7 text-sm text-muted">×</button>
               )}
             </div>
           </div>
@@ -818,22 +837,22 @@ export default function BlockCard({ block, lang, orderNum, onUpdate, onMove, isF
           {selectMode && (
             <div
               style={{ background: blockColor + '12', border: `1px dashed ${blockColor}60` }}
-              className="flex items-center gap-2 flex-wrap mb-2.5 px-2.5 py-2 rounded-[0.4375rem]"
+              className="loom-group-panel flex items-center gap-2 flex-wrap mb-2.5 px-2.5 py-2 rounded-[0.4375rem]"
             >
               <span style={{ color: blockColor }} className="text-[0.625rem] font-mono">
-                {lang === 'ja' ? `⊞ ${selectedTags.length}個選択中` : `⊞ ${selectedTags.length} selected`}
+                {lang === 'ja' ? `⊞ ${newSelections.length}個選択中` : `⊞ ${newSelections.length} selected`}
               </span>
-              {selectedTags.length >= 2 && (
+              {newSelections.length >= 2 && (
                 <code className="text-[0.625rem] font-mono px-1.5 py-0.5 rounded text-accent bg-bg">
-                  {block.strength === '1.0' ? `(${selectedTags.join(', ')})` : `(${selectedTags.join(', ')}:${block.strength})`}
+                  {groupPreview}
                 </code>
               )}
+              {!groupPreview && <p className="text-muted text-xs">{lang === 'ja' ? '未追加のタグを2つ以上選びます' : 'Pick at least two new tags'}</p>}
               <div className="flex-1" />
               <button
-                disabled={selectedTags.length < 2}
+                disabled={isLocked || !groupPreview}
                 onClick={applyGroup}
-                style={selectedTags.length >= 2 ? { background: blockColor } : undefined}
-                className={`border-none rounded-[0.3125rem] px-3 py-1 text-[0.625rem] cursor-pointer disabled:cursor-default font-bold ${selectedTags.length >= 2 ? 'text-black' : 'bg-dim text-muted'}`}
+                className="loom-roll disabled:opacity-50 rounded-md px-3 py-1 font-semibold"
               >{lang === 'ja' ? '括弧でまとめて追加' : 'Group & add'}</button>
               <button
                 onClick={() => { setSelectMode(false); setSelectedTags([]); }}

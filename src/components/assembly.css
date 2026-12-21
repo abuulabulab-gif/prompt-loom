@@ -1,0 +1,90 @@
+/* Controls with the same function keep the same hit area across different blocks. */
+.loom-char { gap: .125rem; padding: .125rem .375rem; }
+.loom-char > button { border-radius: 1rem; min-height: 1.625rem; padding-inline: .3rem; }
+.loom-char > button + button { min-width: 1.625rem; font-size: .875rem; color: rgb(var(--muted)); }
+.loom-char > button + button:hover { background: rgb(var(--surface)); }
+.loom-block-actions button, .loom-strength button, .loom-stepper span {
+  min-height: 1.875rem;
+  min-width: 1.875rem;
+  font-size: .75rem;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  border-color: rgb(var(--border-bright));
+}
+.loom-block-actions button, .loom-tag > button { transition: background-color .12s, color .12s; }
+.loom-block-actions button:not(:disabled):hover, .loom-strength button:not(:disabled):hover {
+  background: rgb(var(--tint-accent));
+  color: rgb(var(--c-blue));
+  border-color: currentColor;
+}
+.loom-block-actions button:not(:disabled) { color: rgb(var(--muted)); }
+.loom-strength > span, .loom-group-panel :is(button, span, code) { font-family: inherit; font-size: .75rem; line-height: 1.5; }
+.loom-strength { gap: .375rem; }
+.loom-strength > button[aria-pressed] > span { font-size: .6875rem; }
+.loom-strength > button[aria-pressed=true] {
+  color: rgb(var(--text)) !important;
+  border-color: rgb(var(--c-purple)) !important;
+  box-shadow: inset 0 -2px rgb(var(--c-purple));
+}
+.loom-stepper span { min-width: 2.5rem; display: grid; place-items: center; }
+.loom-local-search { min-height: 2rem; }
+.loom-local-search:focus-within { box-shadow: inset 0 0 0 2px rgb(var(--c-blue)); }
+.loom-local-search input { min-width: 0; font: inherit; font-size: .8125rem; outline: none; }
+.loom-group-panel button { min-height: 2rem; }
+.loom-group-panel code { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.loom-tag { max-width: 100%; border-radius: .4375rem; }
+.loom-tag > button {
+  font-family: inherit;
+  min-height: 1.75rem;
+  overflow-wrap: anywhere;
+  font-size: .8125rem;
+  line-height: 1.4;
+  padding-inline: .5625rem;
+}
+.loom-tag > button.loom-tag-large { font-size: .9375rem; }
+.loom-tag > button + button { min-width: 1.75rem; padding-inline: .25rem; align-self: stretch; }
+.loom-tag > button + button:hover { background: rgb(var(--surface)); }
+.loom-tag > button[aria-pressed=true]:first-child { color: rgb(var(--text)) !important; }
+.loom-tag > button:disabled { cursor: not-allowed; }
+.loom-tag-help {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  border-radius: .75rem;
+  background: #161b30;
+  border: 1px solid #434d70;
+  color: #f2f5ff;
+  font-size: .8125rem;
+  line-height: 1.65;
+  padding: .75rem 1rem;
+  box-shadow: 0 .5rem 1.5rem #06081833;
+}
+.loom-tag-help p { margin-bottom: .25rem; color: #bacafa; font-weight: 600; }
+.loom-chip {
+  display: inline-flex;
+  align-items: stretch;
+  font-size: .8125rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: rgb(var(--text));
+  background: color-mix(in srgb, var(--chip-color) 9%, rgb(var(--surface)));
+  border: 1px solid color-mix(in srgb, var(--chip-color) 45%, rgb(var(--surface)));
+  border-radius: .5rem;
+  overflow: hidden;
+}
+.loom-chip > * { min-height: 1.75rem; display: inline-flex; align-items: center; padding-inline: .5rem; }
+.loom-chip > button { cursor: pointer; }
+.loom-chip > button:hover { background: rgb(var(--surface)); }
+.loom-chip .loom-chip-clear { border-left: 1px solid rgb(var(--border-bright)); flex: none; }
+.loom-chip .loom-chip-clear:hover { color: rgb(var(--c-red)); }
+.loom-chip strong { font-size: .75rem; }
+@media (pointer: coarse), (max-width: 599px) {
+  .loom-tag > button, .loom-chip > *, .loom-block-actions button, .loom-strength button, .loom-stepper span,
+  .loom-char > button, .loom-local-search, .loom-group-panel button { min-height: 2.25rem; }
+  .loom-tag > button + button, .loom-chip .loom-chip-clear, .loom-block-actions button,
+  .loom-stepper button { min-width: 2.25rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loom-char, .loom-tag, .loom-tag > button, .loom-block-actions button, .loom-strength button { transition: none; }
+}

@@ -3,8 +3,8 @@ import { TOOLS } from "../data/tools.js";
 import PromptLogEntry from "./PromptLogEntry.jsx";
 import RecordModal from "./RecordModal.jsx";
 
-export default function PromptLog({ char, lang, activeTool, posText, negText, onUpdate, onRestoreBlocks }) {
-  const [recordOpen, setRecordOpen] = useState(false);
+export default function PromptLog({ char, lang, activeTool, posText, negText, onUpdate, onRestoreBlocks, drafts, setDraft }) {
+  const setRecord = value => setDraft('record', value);
   const [filterTool, setFilterTool] = useState('all');
   const [filterLabel, setFilterLabel] = useState('');
   const [search, setSearch] = useState('');
@@ -21,9 +21,16 @@ export default function PromptLog({ char, lang, activeTool, posText, negText, on
   const addEntry = entry => {
     if (log.length >= 100) { alert(lang === 'ja' ? 'プロンプトログは最大100件まで保存できます。古い記録を削除してください。' : 'Prompt Log limit: 100 entries. Delete older records first.'); return; }
     onUpdate({ promptLog: [entry, ...log] });
+    setRecord(null);
   };
-  const deleteEntry = id => onUpdate({ promptLog: log.filter(e => e.id !== id) });
-  const editEntry = updated => onUpdate({ promptLog: log.map(e => e.id === updated.id ? updated : e) });
+  const deleteEntry = id => {
+    onUpdate({ promptLog: log.filter(e => e.id !== id) });
+    setDraft(`edit:${id}`, null);
+  };
+  const editEntry = updated => {
+    onUpdate({ promptLog: log.map(e => e.id === updated.id ? updated : e) });
+    setDraft(`edit:${updated.id}`, null);
+  };
 
   const allLabels = [...new Set(log.flatMap(e => e.labels || []))];
 
@@ -72,7 +79,7 @@ export default function PromptLog({ char, lang, activeTool, posText, negText, on
           <span>{autoLog ? '●' : '○'}</span>
           <span>{lang === 'ja' ? '自動記録' : 'Auto-log'}</span>
         </button>
-        <button onClick={() => setRecordOpen(true)}
+        <button onClick={() => setRecord({ title: '', tool: activeTool || 'general', labels: [], labelInput: '', memo: '' })}
           style={{ background: char.color, color: '#000' }}
           className="border-none rounded-[0.4375rem] px-[0.6875rem] py-[0.3125rem] text-[0.6875rem] font-bold cursor-pointer flex-shrink-0">
           ＋ {lang === 'ja' ? '現在のプロンプトを記録' : 'Record current'}
@@ -132,6 +139,7 @@ export default function PromptLog({ char, lang, activeTool, posText, negText, on
         ) : (
           <PromptLogEntry key={item.entry.id}
             entry={item.entry} lang={lang} char={char}
+            draft={drafts[`edit:${item.entry.id}`]} setDraft={value => setDraft(`edit:${item.entry.id}`, value)}
             onRestore={handleRestore}
             onDelete={deleteEntry}
             onEdit={editEntry}
@@ -139,11 +147,11 @@ export default function PromptLog({ char, lang, activeTool, posText, negText, on
         )
       )}
 
-      {recordOpen && (
-        <RecordModal char={char} lang={lang} activeTool={activeTool}
+      {drafts.record && (
+        <RecordModal char={char} lang={lang} draft={drafts.record} setDraft={setRecord}
           posText={posText} negText={negText}
           existingLabels={allLabels}
-          onSave={addEntry} onClose={() => setRecordOpen(false)} />
+          onSave={addEntry} onClose={() => setRecord(null)} />
       )}
     </div>
   );

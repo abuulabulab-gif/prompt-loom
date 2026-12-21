@@ -1,5 +1,5 @@
-import { doc, getDoc, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
-import { fstore } from '../firebase';
+import { app } from '../firebase';
+import { snapshotBlock } from '../utils/blockSnapshot.js';
 
 const MAX_CLOUD_VERSIONS   = 10;
 const MAX_CLOUD_PROMPT_LOG = 30;
@@ -8,31 +8,30 @@ const MAX_CLOUD_PROMPT_LOG = 30;
 // JSON.parse(JSON.stringify()) で undefined キーを除去し、安全なオブジェクトに変換する。
 const sanitize = (obj) => JSON.parse(JSON.stringify(obj));
 
-// Strip heavy per-block fields from version snapshots before cloud push.
-// `cats` is always rebuilt from BLOCKS_DEF via mergeCharacterBlocks on restore.
-// `lastRandomPicks` is ephemeral UI state, not needed in cloud storage.
-const slimVersionBlock = (b) => {
-  const { cats: _cats, lastRandomPicks: _lrp, ...rest } = b;
-  return rest;
-};
-
 const toCloudChars = (chars) =>
   chars.map(c => {
     const { _thumbs, versions, promptLog, ...rest } = c;
-    const slimVersions = (versions || []).slice(-MAX_CLOUD_VERSIONS).map(ver => ({
+    const slimVersions = (versions || []).slice(0, MAX_CLOUD_VERSIONS).map(ver => ({
       ...ver,
-      blocks: (ver.blocks || []).map(slimVersionBlock),
+      blocks: (ver.blocks || []).map(snapshotBlock),
     }));
-    const slimPromptLog = (promptLog || []).slice(-MAX_CLOUD_PROMPT_LOG).map(entry => ({
+    const slimPromptLog = (promptLog || []).slice(0, MAX_CLOUD_PROMPT_LOG).map(entry => ({
       ...entry,
-      blocks: entry.blocks ? entry.blocks.map(slimVersionBlock) : null,
+      blocks: entry.blocks ? entry.blocks.map(snapshotBlock) : null,
     }));
     return { ...rest, versions: slimVersions, promptLog: slimPromptLog };
   });
 
+// ローカルだけで編集する間はクラウド用のライブラリを起動しない。
+async function cloudState(uid) {
+  const { doc, getFirestore, getDocFromServer, setDoc, deleteDoc, serverTimestamp } = await import('firebase/firestore');
+  const ref = doc(getFirestore(app), 'users', uid, 'data', 'state');
+  return { ref, getDocFromServer, setDoc, deleteDoc, serverTimestamp };
+}
+
 export async function pushToCloud(uid, characters, orderUpdatedAt, settings, settingsUpdatedAt, deletedChars) {
   try {
-    const ref = doc(fstore, 'users', uid, 'data', 'state');
+    const { ref, setDoc, serverTimestamp } = await cloudState(uid);
     // sanitize で undefined を除去してから送信（invalid-argument 防止）
     const clean = sanitize({
       characters:       toCloudChars(characters),
@@ -57,28 +56,27 @@ export async function pushToCloud(uid, characters, orderUpdatedAt, settings, set
 }
 
 export async function pullFromCloud(uid) {
-  try {
-    const ref = doc(fstore, 'users', uid, 'data', 'state');
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return null;
-    const data = snap.data();
-    return {
-      characters: data.characters ?? [],
-      characterOrder: data.characterOrder ?? null,
-      orderUpdatedAt: data.orderUpdatedAt ?? 0,
-      settings: data.settings ?? null,
-      settingsUpdatedAt: data.settingsUpdatedAt ?? 0,
-      deletedChars: data.deletedChars ?? {},
-    };
-  } catch (e) {
-    console.error('pullFromCloud failed', e?.code ?? e?.name, e);
-    return null;
+  // null は「サーバーに保存がない」と確認した場合だけ。通信失敗は呼び出し側で区別する。
+  const { ref, getDocFromServer } = await cloudState(uid);
+  const snap = await getDocFromServer(ref);
+  if (!snap.exists()) return null;
+  const data = snap.data();
+  if (!Array.isArray(data.characters) || data.characters.some(c => typeof c?.id !== 'string' || !Array.isArray(c.blocks))) {
+    throw new Error('Invalid cloud state');
   }
+  return {
+    characters: data.characters,
+    characterOrder: data.characterOrder ?? null,
+    orderUpdatedAt: data.orderUpdatedAt ?? 0,
+    settings: data.settings ?? null,
+    settingsUpdatedAt: data.settingsUpdatedAt ?? 0,
+    deletedChars: data.deletedChars ?? {},
+  };
 }
 
 export async function deleteFromCloud(uid) {
   try {
-    const ref = doc(fstore, 'users', uid, 'data', 'state');
+    const { ref, deleteDoc } = await cloudState(uid);
     await deleteDoc(ref);
     return { ok: true };
   } catch (e) {

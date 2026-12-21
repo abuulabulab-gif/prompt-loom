@@ -1,4 +1,5 @@
 // 2026-12-13 LOOM — catch unreachable controls, wrong-character output and lost navigation on local test data.
+import { Buffer } from 'node:buffer';
 import { test, expect } from '@playwright/test';
 
 test.beforeEach(async ({ page, baseURL }) => {
@@ -176,7 +177,7 @@ test('shared Japanese text survives URL parsing and long links do not stop autos
   await expect(page.locator('.loom-output')).toContainText('湖畔の夕暮れ');
   // Vite rejects huge HTTP headers, so simulate an already loaded offline page.
   await page.addInitScript(() => {
-    if (location.search === '?oversized') history.replaceState({}, '', '?share=' + 'a'.repeat(30001));
+    if (window.location.search === '?oversized') window.history.replaceState({}, '', '?share=' + 'a'.repeat(30001));
   });
   await page.goto(originalUrl + '?oversized');
   await expect(page.getByRole('alert').filter({ hasText: '共有' })).toBeVisible();
@@ -214,7 +215,7 @@ test('copy failure is announced and retry uses the visible edits only', async ({
   page.on('pageerror', error => errors.push(error.message));
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
-    value: { writeText: async () => { throw new DOMException('not allowed', 'NotAllowedError'); } },
+    value: { writeText: async () => { throw new window.DOMException('not allowed', 'NotAllowedError'); } },
   }));
   await output.getByTitle('コピー前に手直し').click();
   await output.locator('textarea').fill('first edit');
