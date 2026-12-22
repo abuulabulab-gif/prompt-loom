@@ -1,9 +1,46 @@
-﻿import { useState, useEffect } from "react";
+﻿import { useState, useEffect, useRef } from "react";
 
 import { TOOLS } from '../../data/tools.js';
 import { CHANGELOG } from '../../data/changelog.js';
 
-const APP_VERSION = CHANGELOG[0].v;
+const [currentRelease, ...pastReleases] = CHANGELOG;
+
+function ReleaseHistory({ lang }) {
+  const ja = lang === 'ja';
+  const earlier = pastReleases.slice(2);
+  const previous = entry => (
+    <li key={entry.v} className="flex flex-col gap-1 min-[400px]:flex-row min-[400px]:gap-3 items-start border-t border-line py-3 text-xs leading-relaxed">
+      <span className="shrink-0 min-w-[8ch] whitespace-nowrap font-mono font-semibold text-muted">{entry.v}</span>
+      <span className="min-w-0 text-fg [overflow-wrap:anywhere]">{entry[lang]}</span>
+    </li>
+  );
+  return (
+    <section aria-labelledby="loom-updates">
+      <div className="flex items-center justify-between gap-3 mb-3">
+        <h2 id="loom-updates" className="font-bold text-sm text-fg">{ja ? '更新履歴' : 'Release notes'}</h2>
+        <img src="/logo.png" alt="LOOM" className="w-[5rem] h-8 object-contain" />
+      </div>
+      <div className="rounded-[0.625rem] bg-tint-accent px-3.5 py-3 mb-3">
+        <div className="flex items-center gap-2 mb-1.5">
+          <strong className="font-mono text-sm text-fg whitespace-nowrap">{currentRelease.v}</strong>
+          <span className="font-semibold text-[0.6875rem]" style={{ color: 'rgb(var(--c-blue-s))' }}>
+            {ja ? '使用中のバージョン' : 'Current version'}
+          </span>
+        </div>
+        <p className="text-fg text-xs leading-relaxed [overflow-wrap:anywhere]">{currentRelease[lang]}</p>
+      </div>
+      <ol>{pastReleases.slice(0, 2).map(previous)}</ol>
+      {earlier.length > 0 && (
+        <details className="border-y border-line">
+          <summary className="cursor-pointer py-3 text-xs font-semibold text-accent hover:underline">
+            {ja ? `以前の更新履歴（${earlier.length}件）` : `Earlier versions (${earlier.length})`}
+          </summary>
+          <ol>{earlier.map(previous)}</ol>
+        </details>
+      )}
+    </section>
+  );
+}
 
 const SHORTCUTS = (lang) => [
   {
@@ -292,6 +329,11 @@ const PLATFORM_DIFF = (lang) => [
 
 export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds = new Set(), allBlocks = [], onRestoreBlock, onRestoreAllBlocks, theme, onToggleTheme, viewMode, onSetViewMode, onToggleLang, onShowWelcome, defaultTab, apiConfig, onSaveApiConfig, user, onDeleteCloud }) {
   const [tab, setTab] = useState(defaultTab || 'shortcuts');
+  const body = useRef(null);
+  const openTab = next => {
+    setTab(next);
+    body.current?.scrollTo(0, 0);
+  };
   const [localInput, setLocalInput]   = useState({ openai: '', claude: '' });
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
   const [apiSaved, setApiSaved]       = useState(false);
@@ -315,9 +357,9 @@ export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds 
   const TABS = [
     { id: 'shortcuts', label: isMobile ? (lang === 'ja' ? '📱 Tips' : '📱 Tips') : (lang === 'ja' ? '⌨️ ショートカット' : '⌨️ Shortcuts') },
     { id: 'guide',     label: lang === 'ja' ? '📘 ガイド' : '📘 Guide' },
-    { id: 'platform',  label: lang === 'ja' ? '📱/💻 版の違い' : '📱/💻 Platforms' },
+    { id: 'platform',  label: lang === 'ja' ? '端末別' : 'Platforms' },
     { id: 'api',       label: lang === 'ja' ? '🤖 API' : '🤖 API' },
-    { id: 'about',     label: lang === 'ja' ? 'ℹ️ About' : 'ℹ️ About' },
+    { id: 'about',     label: lang === 'ja' ? (isMobile ? '情報' : 'アプリ情報') : 'About' },
   ];
 
   return (
@@ -327,7 +369,18 @@ export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds 
 
         {/* Header */}
         <div className="px-[1.125rem] py-[0.8125rem] border-b border-line flex items-center justify-between flex-shrink-0">
-          <span className="text-fg text-sm font-bold">⚙️ {lang === 'ja' ? '設定' : 'Settings'}</span>
+          <div className="flex items-center gap-2">
+            <span className="text-fg text-sm font-bold">{lang === 'ja' ? '設定' : 'Settings'}</span>
+            <button type="button" onClick={() => openTab('about')}
+              title={lang === 'ja' ? '更新履歴を開く' : 'View release notes'}
+              aria-label={`LOOM ${currentRelease.v} · ${lang === 'ja' ? '更新履歴を開く' : 'View release notes'}`}
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 font-mono text-xs font-semibold text-accent bg-surfalt hover:bg-tint-accent cursor-pointer">
+              {currentRelease.v}
+              <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M2 2v4h4M2 6a6.25 6.25 0 1 1 .4 5M8 4.5V8l2.5 1.5" />
+              </svg>
+            </button>
+          </div>
           <button onClick={onClose}
             className="bg-transparent border border-dim rounded-md px-2.5 py-1 text-muted cursor-pointer text-xs">
             {lang === 'ja' ? '閉じる' : 'Close'}
@@ -390,7 +443,7 @@ export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds 
         {/* Tabs */}
         <div className="flex border-b border-line flex-shrink-0">
           {TABS.map(t => (
-            <button key={t.id} onClick={() => setTab(t.id)}
+            <button key={t.id} onClick={() => openTab(t.id)} aria-pressed={tab === t.id}
               className={`flex-1 py-[0.5625rem] text-[0.625rem] font-mono font-semibold cursor-pointer transition-colors duration-150 ${
                 tab === t.id
                   ? 'bg-tint-accent text-accent border-b-2 border-accent'
@@ -402,7 +455,7 @@ export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds 
         </div>
 
         {/* Body — scrollable */}
-        <div className="overflow-y-auto flex-1 min-h-0">
+        <div ref={body} className="overflow-y-auto flex-1 min-h-0">
 
           {/* ── Shortcuts / Mobile Tips tab ── */}
           {tab === 'shortcuts' && (
@@ -714,14 +767,7 @@ export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds 
           {tab === 'about' && (
             <div className="px-[1.125rem] py-[1.125rem] space-y-5">
 
-              {/* App identity */}
-              <div className="text-center pt-2 pb-1">
-                <img src="/logo.png" alt="LOOM" className="w-[16.25rem] h-[6.25rem] object-contain mx-auto mb-1.5" />
-                <div className="text-muted text-xs font-mono mb-1.5">The Prompt Weaving Studio</div>
-                <div className="inline-flex items-center gap-1.5 bg-tint-accent border border-accent/30 rounded-full px-3 py-1">
-                  <span className="text-accent text-[0.6875rem] font-mono font-bold">{APP_VERSION}</span>
-                </div>
-              </div>
+              <ReleaseHistory lang={lang} />
 
               {/* Description */}
               <div className="bg-surfalt rounded-[0.625rem] px-3.5 py-3">
@@ -762,20 +808,6 @@ export default function SettingsModal({ onClose, lang, isMobile, hiddenBlockIds 
                 </div>
               </div>
 
-              {/* Version history */}
-              <div>
-                <div className="text-muted text-[0.625rem] font-mono font-semibold uppercase tracking-[0.08em] mb-2">
-                  {lang === 'ja' ? 'バージョン履歴（主要マイルストーン）' : 'Version milestones'}
-                </div>
-                <div className="space-y-[0.3125rem]">
-                  {CHANGELOG.map(({ v, ja, en }) => (
-                    <div key={v} className="flex gap-2.5 items-start text-[0.6875rem]">
-                      <span className="font-mono font-bold text-accent flex-shrink-0 w-[2.625rem]">{v}</span>
-                      <span className="text-muted leading-[1.5]">{lang === 'ja' ? ja : en}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
 
               {/* Disclaimer */}
               <div className="bg-surfalt rounded-[0.625rem] px-3.5 py-3">

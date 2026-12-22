@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.12.7',
+    ja: '設定の版番号から更新履歴を開けるようにしました。使用中のバージョンと、直近の変更をひと目で確認できます。',
+    en: 'Select the version number in Settings to see what changed in your version and the two before it.',
+  },
+  {
     v: 'v2.12.6',
     ja: '選んだタグの強さをその場で確認し、重ねて強調せずに組み立てられます。キャラを切り替えてもノートの下書きが混ざらず、履歴からピン留めとカスタムブロックも復元できます。保存データの読み込みに失敗したときは上書きを止めます。',
     en: 'See tag weights as you work and avoid duplicate emphasis. Note drafts stay with each character, history restores pins and custom blocks, and failed reads no longer trigger overwrites.',

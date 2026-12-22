@@ -1,17 +1,17 @@
 {
   "name": "loom",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.12.7",
   "type": "module",
   "description": "LOOM — The Prompt Weaving Studio for prompt-loom.com",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node scripts/gen-roadmap.mjs --check && vite build",
     "preview": "vite preview",
     "lint": "eslint src",
     "test": "playwright test",
     "test:ui": "playwright test --ui",
-    "precheck": "eslint src && node scripts/check-save.cjs && vite build",
+    "precheck": "eslint src && node scripts/check-save.cjs && npm run build",
     "roadmap": "node scripts/gen-roadmap.mjs"
   },
   "dependencies": {

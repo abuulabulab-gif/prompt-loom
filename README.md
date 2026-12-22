@@ -2,7 +2,8 @@
 
 汎用AIイラスト プロンプト構築・キャラクター管理アプリ。
 現行は Vite 8 + React 18 + IndexedDB(Dexie) + Firebase同期 + PWA。
-現在の機能・版は `src/data/changelog.js`（表示用の履歴は `ROADMAP.md`）、残件は `TASKS.md` を参照する。
+設定の版番号を押すと、使用中の版と更新履歴を確認できます。残件は `TASKS.md` を参照してください。
+新版を作るときは `src/data/changelog.js` の先頭に日英の項目を追加し、`npm run roadmap` で `ROADMAP.md` とパッケージの版番号に反映します。`npm run build` は全見出しの抜け・重複・順番と版番号を照合します。
 以下の機能一覧と段階B〜Cは初期移植時の記録で、現在の実装済み／未実装の判定には使わない。
 
 ---
@@ -44,11 +45,9 @@ npm run precheck # 静的検査・保存失敗の回帰検査・配布ビルド
 Node.js 20.19以降または22.12以降のサポート対象系列を使う。09-29の実測はNode 24.16.0。
 依存監査は `npm audit`。09-29は0件。基盤更新の公開サイトへの反映は未実施。
 
-## デプロイ（prompt-loom.com / XServer）
+## 公開と版の確認（prompt-loom.com / Vercel）
 
-`npm run build` で生成される `dist/` を XServer のドキュメントルートにアップロードするだけ。
-SPAなので、サブパスでアクセスしたい場合のみ `vite.config.js` に `base` を追加。
-PWAのサービスワーカーは https 環境（独自ドメイン）で有効になります。
+`npm run precheck` で検証し、公開するときはGitHubの `main` に反映します。配信が切り替わったら [LOOM](https://prompt-loom.com/) の設定で版番号を押し、使用中の版と更新履歴の先頭が手元で検証した版に一致するかを確認します。古い画面が残る場合は、下書きを確定し、保存を確認してから開き直してください。
 
 ---
 

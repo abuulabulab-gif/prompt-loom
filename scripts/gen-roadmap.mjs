@@ -1,38 +1,61 @@
-// ROADMAP.md へ changelog.js の新しい版を転記する（npm run roadmap）
-// 一次ソース＝src/data/changelog.js（2026-08-06 一元化）。
-// 先頭（最新）から見て、既にROADMAPに居る版に当たったら止まる＝
-// 手書き時代の古い項（詳しい書式）はそのまま・積むのは本当に新しい版だけ。
-import { readFileSync, writeFileSync } from 'fs';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
+// 手書きの詳細と日付を残し、アプリの更新履歴と全見出し・配布用の版番号を照合する。
+import { readFileSync, writeFileSync } from 'node:fs';
+import { CHANGELOG } from '../src/data/changelog.js';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const { CHANGELOG } = await import('file://' + join(root, 'src/data/changelog.js').replace(/\\/g, '/'));
+const check = process.argv.includes('--check');
+const versions = CHANGELOG.map(entry => entry.v);
+const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+const pending = new Map();
 
-const roadmapPath = join(root, 'ROADMAP.md');
-const raw = readFileSync(roadmapPath, 'utf8');
-const eol = raw.includes('\r\n') ? '\r\n' : '\n';
-let md = raw.replace(/\r\n/g, '\n');   // 中はLFで扱い、書く時に戻す
-
-const has = v => new RegExp(`^## ${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( |—|$)`, 'm').test(md);
-
-// 先頭から「まだ載っていない版」を集める（載っている版に当たったら打ち止め）
-const fresh = [];
-for (const e of CHANGELOG) {
-  if (has(e.v)) break;
-  fresh.push(e);
+function schedule(file, before, after) {
+  if (before !== after) pending.set(file, after);
 }
 
-// 日本時間の午前中も日誌と同じ日付で転記する。
-const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
-if (fresh.length) {
-  // ヘッダブロック（最初の "---" 行）の直後に、新しい順のまま挿入
-  const cut = md.indexOf('\n---\n');
-  if (cut < 0) { console.error('NG: ROADMAP.md に区切り(---)が見つからない'); process.exit(1); }
-  const insertAt = cut + '\n---\n'.length;
-  const body = fresh.map(e => `\n## ${e.v} — ${today}\n\n${e.ja}\n\n---\n`).join('');
+if (new Set(versions).size !== versions.length || CHANGELOG.some(e => !e.ja?.trim() || !e.en?.trim())) {
+  throw Error('更新履歴の版番号の重複と日英の空欄を確認してください');
+}
+const published = versions.filter(v => !v.startsWith('v0.'));
+const numeric = v => v.slice(1).split('.').map(Number);
+const compare = ([a, b, c = 0], [x, y, z = 0]) => a - x || b - y || c - z;
+if (!published.length || published.some((v, i) => v !== versions[i] || !/^v[1-9]\d*\.\d+(?:\.\d+)?$/.test(v)
+  || (i > 0 && compare(numeric(versions[i - 1]), numeric(v)) <= 0))) {
+  throw Error('更新履歴は新しい版から順に記入してください');
+}
+
+// 中間の欠落を今日のリリースとして挿入すると当時の記録を誤る。先頭への追記だけ自動化する。
+const original = read('ROADMAP.md');
+const eol = original.includes('\r\n') ? '\r\n' : '\n';
+let md = original.replace(/\r\n/g, '\n');
+const documented = [...md.matchAll(/^## (v\S+)/gm)].map(m => m[1]);
+const missing = published.indexOf(documented[0]);
+if (missing < 0 || versions.slice(missing).join(' ') !== documented.join(' ')) {
+  throw Error('ROADMAP.md の途中に版の抜け・重複・順序違いがあります。元の記録と照合してください');
+}
+if (missing > 0) {
+  const start = md.indexOf('\n---\n');
+  if (start < 0) throw Error('ROADMAP.md の区切りがありません');
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+  const body = CHANGELOG.slice(0, missing).map(e => `\n## ${e.v} — ${today}\n\n${e.ja}\n\n---\n`).join('');
+  const insertAt = start + '\n---\n'.length;
   md = md.slice(0, insertAt) + body + md.slice(insertAt);
-  md = md.replace(/> 最終更新: [\d-]+/, `> 最終更新: ${today}`);
-  writeFileSync(roadmapPath, md.replace(/\n/g, eol));
+  md = md.replace(/> 最終更新: [\d-]+/, '> 最終更新: ' + today);
 }
-console.log(fresh.length ? `OK ${fresh.map(e => e.v).join(', ')} を転記した` : 'OK 転記する新しい版はない');
+schedule('ROADMAP.md', original, md.replace(/\n/g, eol));
+
+// npm は v2.12 のような版も 2.12.0 として扱う。依存先の版は触らない。
+const [major, minor, patch = 0] = numeric(versions[0]);
+const version = [major, minor, patch].join('.');
+for (const file of ['package.json', 'package-lock.json']) {
+  const raw = read(file);
+  const pkg = JSON.parse(raw);
+  if (pkg.version === version && (file === 'package.json' || pkg.packages[''].version === version)) continue;
+  pkg.version = version;
+  if (file === 'package-lock.json') pkg.packages[''].version = version;
+  schedule(file, raw, (JSON.stringify(pkg, null, 2) + '\n').replace(/\n/g, raw.includes('\r\n') ? '\r\n' : '\n'));
+}
+
+if (check && pending.size) {
+  throw Error(`${[...pending.keys()].join(', ')} が ${versions[0]} と不一致です。npm run roadmap で更新してください`);
+}
+for (const [file, content] of pending) writeFileSync(new URL('../' + file, import.meta.url), content);
+console.log(`OK LOOM ${versions[0]} / ${versions.length}件 / ${pending.size}ファイル更新`);
