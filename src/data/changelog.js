@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.13.0',
+    ja: 'キャラノートの設定シートやタグ対応表から、項目を選んでプロンプトをまとめて組み立てられます。反映前に入れ先と出力を確認できます。',
+    en: 'Build a prompt from selected Profile or Tag Map entries in Character Notes. Review destinations and preview the result before applying.',
+  },
+  {
     v: 'v2.12.7',
     ja: '設定の版番号から更新履歴を開けるようにしました。使用中のバージョンと、直近の変更をひと目で確認できます。',
     en: 'Select the version number in Settings to see what changed in your version and the two before it.',

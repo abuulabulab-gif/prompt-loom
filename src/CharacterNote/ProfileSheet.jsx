@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { uid } from "../data/constants.js";
-import { destinationId, noteBlocks, insertNoteTags } from "./noteBlocks.js";
+import ComposeNote from "./ComposeNote.jsx";
+import { destinationId, noteBlocks, insertNoteTags, defaultBlock, fieldDictionary, mappedFields, noteStatus, noteReason } from "./noteBlocks.js";
 
 // ── Section definitions ────────────────────────────────────────────────────
 const SECTIONS = [
@@ -130,50 +131,52 @@ const VISUAL_TAG_FIELDS = new Set([
 ]);
 
 // ── TagRow ─────────────────────────────────────────────────────────────────
-function TagRow({ ft, color, blockOptions, charBlockIds, lang, onChange, onInsert }) {
-  const [inserted, setInserted] = useState(false);
-  const tags    = ft?.tags  || '';
-  const blockId = destinationId(ft?.block) || blockOptions[0]?.id || 'face';
-  const blockOk = charBlockIds.has(blockId);
-  const canInsert = tags.trim() && blockOk;
+function TagRow({ ft, field, label, suggestion, color, blockOptions, blocks, lang, onChange, onInsert }) {
+  const tags = ft?.tags || '';
+  const source = tags || suggestion?.tags || '';
+  const blockId = destinationId(ft?.block) || suggestion?.block || defaultBlock(field);
+  const target = blocks.find(b => b.id === blockId);
+  const blockOk = !!target;
+  const reason = source.trim() && noteStatus(target, source);
+  const canInsert = source.trim() && !reason;
 
   return (
     <div className="flex gap-2 items-center mb-[0.4375rem]">
-      <span className="w-[7.5rem] flex-shrink-0 max-[599px]:hidden" />
+      <span className="w-[8rem] flex-shrink-0 max-[599px]:hidden" />
       <div className="flex-1 flex gap-[0.3125rem] items-center min-w-0">
         <input
+          aria-label={label + (lang === 'ja' ? 'のAIタグ' : ' tags')}
           value={tags}
           onChange={e => onChange({ block: blockId, tags: e.target.value })}
-          placeholder={lang === 'ja' ? 'AIタグ（例: silver hair, long hair）' : 'AI tags (e.g. silver hair, long hair)'}
-          className="flex-1 min-w-0 bg-bg border border-dashed rounded-[0.3125rem] text-[0.6875rem] px-[0.4375rem] py-[0.1875rem] font-mono text-prompt outline-none"
+          placeholder={suggestion?.tags ? (lang === 'ja' ? 'AIタグ候補 ' : 'Suggested tags ') + suggestion.tags : (lang === 'ja' ? 'AIタグを入力' : 'Enter tags')}
+          className="flex-1 min-w-0 min-h-8 max-[599px]:min-h-10 bg-surface border border-dashed rounded-[0.3125rem] text-xs px-[0.4375rem] py-[0.1875rem] font-mono text-prompt outline-none"
           style={{ borderColor: tags ? color + '55' : 'rgb(var(--dim))' }}
         />
         <select
+          aria-label={label + (lang === 'ja' ? 'の入れ先' : ' destination')}
           value={blockId}
-          onChange={e => onChange({ tags, block: e.target.value })}
+          onChange={e => onChange({ tags: source, block: e.target.value })}
           title={!blockOk ? (lang === 'ja' ? 'このブロックは存在しません' : 'Block not found') : undefined}
-          className="bg-bg border rounded text-[0.625rem] px-1 py-[0.1875rem] font-mono text-muted outline-none cursor-pointer flex-shrink-0"
+          className="min-h-8 max-[599px]:min-h-10 bg-bg border rounded text-xs px-1 py-[0.1875rem] font-mono text-muted outline-none cursor-pointer flex-shrink-0"
           style={{ borderColor: blockOk ? 'rgb(var(--dim))' : 'rgb(var(--c-warn, 234 179 8) / 0.6)', maxWidth: '88px' }}
         >
           {!blockOk && <option value={blockId} disabled>{lang === 'ja' ? '再選択' : 'Reselect'}</option>}
           {blockOptions.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}
         </select>
         <button
-          onClick={() => {
-            if (!canInsert || !onInsert(blockId)) return;
-            setInserted(true);
-            setTimeout(() => setInserted(false), 1500);
-          }}
+          onClick={() => onInsert(blockId, source)}
+          aria-label={label + ' · ' + (noteReason(reason, lang) || (lang === 'ja' ? 'タグを挿入' : 'Insert tags'))}
           disabled={!canInsert}
           title={
+            reason        ? noteReason(reason, lang) :
             !blockOk      ? (lang === 'ja' ? 'ブロックが存在しません' : 'Block not found') :
-            !tags.trim()  ? (lang === 'ja' ? 'タグを入力してください' : 'Enter tags first') :
+            !source.trim()  ? (lang === 'ja' ? 'タグを入力してください' : 'Enter tags first') :
                              (lang === 'ja' ? 'ブロックに挿入（重複スキップ）' : 'Insert to block (skip duplicates)')
           }
           style={canInsert ? { borderColor: color + '60', color } : undefined}
-          className="border border-dim rounded px-1.5 py-0.5 text-[0.625rem] font-mono cursor-pointer bg-transparent flex-shrink-0 disabled:opacity-30 disabled:cursor-not-allowed"
+          className="border border-dim rounded min-h-8 min-w-9 max-[599px]:min-h-10 max-[599px]:min-w-10 text-sm font-semibold px-1 bg-transparent flex-shrink-0 text-muted disabled:cursor-default"
         >
-          {inserted ? '✓' : '→'}
+          {reason === 'present' ? '✓' : reason ? <span className="text-xs">{noteReason(reason, lang)}</span> : '→'}
         </button>
       </div>
     </div>
@@ -182,18 +185,18 @@ function TagRow({ ft, color, blockOptions, charBlockIds, lang, onChange, onInser
 
 // ── FieldRow ───────────────────────────────────────────────────────────────
 function FieldRow({ label, value, onChange, color, multi }) {
-  const base = "flex-1 min-w-0 bg-bg border border-line rounded-[0.3125rem] text-xs px-2 py-[0.3125rem] font-mono text-fg outline-none";
+  const base = "flex-1 min-w-0 bg-surface border border-line rounded-md text-[.8125rem] px-2.5 py-[.4rem] max-[599px]:min-h-10 font-sans text-fg outline-none";
   const onFocus = e => { e.target.style.borderColor = color + '80'; };
   const onBlur  = e => { e.target.style.borderColor = ''; };
   return (
-    <div className="flex gap-2 mb-[0.3125rem] items-start">
-      <span className="text-muted text-[0.625rem] font-mono w-[7.5rem] flex-shrink-0 pt-1.5 leading-tight break-keep">{label}</span>
+    <div className="flex gap-2 mb-1.5 items-start">
+      <span className="text-muted text-xs font-sans w-[8rem] max-[599px]:w-[6.875rem] flex-shrink-0 pt-2 leading-snug break-words">{label}</span>
       {multi ? (
-        <textarea value={value} onChange={e => onChange(e.target.value)} placeholder="—"
+        <textarea aria-label={label} value={value} onChange={e => onChange(e.target.value)} placeholder="—"
           className={`${base} resize-y min-h-12 leading-[1.65]`}
           onFocus={onFocus} onBlur={onBlur} />
       ) : (
-        <input value={value} onChange={e => onChange(e.target.value)} placeholder="—"
+        <input aria-label={label} value={value} onChange={e => onChange(e.target.value)} placeholder="—"
           className={base} onFocus={onFocus} onBlur={onBlur} />
       )}
     </div>
@@ -201,7 +204,7 @@ function FieldRow({ label, value, onChange, color, multi }) {
 }
 
 // ── ProfileSheet ───────────────────────────────────────────────────────────
-export default function ProfileSheet({ char, lang, onUpdate }) {
+export default function ProfileSheet({ char, lang, onUpdate, previewOutput, onApply }) {
   const [openSecs, setOpenSecs] = useState(() => {
     try {
       const raw = localStorage.getItem(`loom_note_sections_${char.id}`);
@@ -245,7 +248,8 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
   const blockOptions = useMemo(() => noteBlocks(char.blocks)
     .map(b => ({ id: b.id, label: lang === 'ja' ? b.ja : b.en })), [char.blocks, lang]);
 
-  const charBlockIds = useMemo(() => new Set((char.blocks || []).map(b => b.id)), [char.blocks]);
+  const fromMap = useMemo(() => mappedFields(char.tagMap), [char.tagMap]);
+  const lookup = useMemo(() => fieldDictionary(char.blocks), [char.blocks]);
 
   // Backward-compat read: old top-level fields merged into sections
   const getSection = (id) => {
@@ -268,6 +272,29 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
 
   // Custom fields
   const customFields = profile.customFields || [];
+  // A cleared tag field is intentional. Only infer tags for fields without a manual binding.
+  const candidates = [];
+  const offer = (id, label, field, value) => {
+    const ft = fieldTags[id];
+    const mapped = !ft ? fromMap(value) : undefined;
+    if (mapped !== undefined) {
+      if (mapped) candidates.push({ id, label, ...mapped });
+      return;
+    }
+    const block = destinationId(ft?.block) || defaultBlock(field);
+    const tags = ft ? ft.tags?.trim() : lookup(block, value);
+    if (tags) candidates.push({ id, label, tags, block, suggested: !ft });
+  };
+  for (const sec of SECTIONS) for (const f of sec.fields) {
+    const id = sec.id + '.' + f.key;
+    if (VISUAL_TAG_FIELDS.has(f.key) || fieldTags[id]) {
+      offer(id, lang === 'ja' ? f.ja : f.en, f.key, profile[sec.id]?.[f.key]);
+    }
+  }
+  for (const f of customFields) {
+    if (fieldTags['custom.' + f.id]) offer('custom.' + f.id, f.label, 'custom', f.value);
+  }
+
   const addCustomField = () => {
     const label = window.prompt(lang === 'ja' ? '項目名を入力してください' : 'Enter field name');
     if (!label?.trim()) return;
@@ -319,7 +346,7 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
     let count = 0;
     for (const [key, val] of Object.entries(ft)) {
       if (!val?.block) continue;
-      const blk = blocks.find(b => b.id === val.block);
+      const blk = blocks.find(b => b.id === destinationId(val.block));
       if (!blk?.text?.trim()) continue;
       const newTags = blk.text.trim();
       if (val.tags === newTags) continue;
@@ -367,8 +394,19 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
     });
   };
 
+  const jumpSection = id => {
+    if (!id) return;
+    if (view === 'form') setOpenSecs(prev => ({ ...prev, [id]: true }));
+    requestAnimationFrame(() => {
+      const section = document.getElementById('profile-' + id);
+      section?.querySelector('input, textarea')?.focus({ preventScroll: true });
+      section?.scrollIntoView({ block: 'start' });
+    });
+  };
+
   const toggleShowTag = () => {
-    const next = !showTagFields;
+    if (view === 'table') toggleView();
+    const next = view === 'table' || !showTagFields;
     setShowTagFields(next);
     try { localStorage.setItem('loom_profile_tagfields', String(next)); } catch {}
   };
@@ -376,7 +414,7 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
   const SecHeader = ({ sec }) => (
     <button
       onClick={() => setOpenSecs(prev => ({ ...prev, [sec.id]: !prev[sec.id] }))}
-      className="w-full flex items-center gap-1.5 text-[0.6875rem] font-bold font-mono mb-[0.4375rem] mt-3.5 cursor-pointer bg-transparent border-none p-0 text-left group"
+      className="w-full flex items-center gap-1.5 text-[.8125rem] font-bold font-sans mb-2 mt-4 cursor-pointer bg-transparent border-none p-0 text-left group"
     >
       <span style={{ color: char.color }}>{sec.icon} {lang === 'ja' ? sec.ja : sec.en}</span>
       <span className="flex-1 border-b border-line mx-1" />
@@ -387,31 +425,39 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
   // タグの行は既定の欄でも自前の欄でも同じ姿＝ここ1ヶ所で作る。
   // ★前は同じ10行を2ヶ所に書いていた（2026-08-31 tools/check-dup.py が発見）＝
   //   渡す物を1つ増やす時に、**片方の欄だけ古いまま**になる。
-  const tagRow = (ft, ftKey) => (
+  const tagRow = (ft, ftKey, field, label) => (
     <TagRow
       ft={ft}
       color={char.color}
       blockOptions={blockOptions}
-      charBlockIds={charBlockIds}
+      blocks={char.blocks}
+      field={field} label={label} suggestion={!ft && candidates.find(c => c.id === ftKey)}
       lang={lang}
       onChange={upd => setFieldTag(ftKey, upd)}
-      onInsert={blockId => insertNoteTags(char.blocks || [], blockId, ft?.tags, onUpdate, lang)}
+      onInsert={(blockId, source) => insertNoteTags(char.blocks || [], blockId, source, onUpdate, lang)}
     />
   );
 
   return (
-    <div>
+    <div className="loom-profile">
       {/* ── Toolbar ── */}
-      <div className="flex gap-[0.3125rem] flex-wrap items-center mb-3">
+      <div className="loom-profile-tools flex gap-1.5 flex-wrap items-center mb-3">
+        <select value="" onChange={e => jumpSection(e.target.value)}
+          aria-label={lang === 'ja' ? '項目へ移動' : 'Jump to section'}
+          className="max-w-full w-28 text-xs text-fg px-2 rounded-md bg-surface border border-line cursor-pointer">
+          <option value="" disabled>{lang === 'ja' ? '項目へ移動' : 'Jump to…'}</option>
+          {SECTIONS.map(sec => <option key={sec.id} value={sec.id}>{lang === 'ja' ? sec.ja : sec.en}</option>)}
+        </select>
         <button
           onClick={toggleShowTag}
-          style={showTagFields
+          aria-pressed={showTagFields && view === 'form'}
+          style={showTagFields && view === 'form'
             ? { background: char.color + '18', borderColor: char.color + '60', color: char.color }
             : undefined}
-          className={`rounded-md px-[0.5625rem] py-1 text-[0.625rem] font-mono cursor-pointer border transition-all ${showTagFields ? 'font-bold' : 'border-dim text-muted'}`}
+          className={`rounded-md px-[0.5625rem] py-1 text-[0.625rem] font-mono cursor-pointer border transition-all ${showTagFields && view === 'form' ? 'font-bold' : 'border-dim text-muted'}`}
           title={lang === 'ja' ? '全フィールドのAIタグ入力欄を表示/非表示' : 'Show / hide AI tag rows for all fields'}
         >
-          🏷 {lang === 'ja' ? (showTagFields ? 'タグ欄 ON' : 'タグ欄') : (showTagFields ? 'Tags ON' : 'Tags')}
+          🏷 {lang === 'ja' ? (showTagFields && view === 'form' ? 'タグ欄を閉じる' : 'タグ欄を開く') : (showTagFields && view === 'form' ? 'Hide tags' : 'Show tags')}
         </button>
 
         <button
@@ -461,13 +507,17 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
         </button>
       </div>
 
+      <p className="text-xs text-muted leading-relaxed mb-3">
+        {lang === 'ja' ? '髪色に「銀髪、ロング」などを入力すると、タグ対応表や辞書の一致から候補が出ます。タグ欄への直接入力が優先です。'
+                       : 'Try “silver hair, long hair” to see Tag Map or dictionary matches. Manual tags take priority.'}
+      </p>
       {/* ── 一覧モード：全節・全項目を1画面に（Enterで次の欄へ） ── */}
       {view === 'table' && (
         <div>
           {SECTIONS.map(sec => {
             const data = getSection(sec.id);
             return (
-              <div key={sec.id}>
+              <div key={sec.id} id={'profile-' + sec.id}>
                 <div className="text-[0.6875rem] font-bold font-mono mt-3 mb-1" style={{ color: char.color }}>
                   {sec.icon} {lang === 'ja' ? sec.ja : sec.en}
                 </div>
@@ -480,6 +530,7 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
                       <textarea
                         data-psgrid="1"
                         value={data[f.key] || ''}
+                        aria-label={lang === 'ja' ? f.ja : f.en}
                         onChange={e => setField(sec.id, f.key, e.target.value)}
                         placeholder="—"
                         rows={2}
@@ -491,6 +542,7 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
                       <input
                         data-psgrid="1"
                         value={data[f.key] || ''}
+                        aria-label={lang === 'ja' ? f.ja : f.en}
                         onChange={e => setField(sec.id, f.key, e.target.value)}
                         placeholder="—"
                         className="flex-1 min-w-0 bg-bg border border-line rounded-[0.3125rem] text-xs px-2 py-1 font-mono text-fg outline-none"
@@ -536,7 +588,7 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
       {view === 'form' && SECTIONS.map(sec => {
         const data = getSection(sec.id);
         return (
-          <div key={sec.id}>
+          <div key={sec.id} id={'profile-' + sec.id}>
             <SecHeader sec={sec} />
             {openSecs[sec.id] && sec.fields.map(f => {
               const ftKey   = `${sec.id}.${f.key}`;
@@ -551,7 +603,7 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
                     color={char.color}
                     multi={f.multi}
                   />
-                  {showTag && tagRow(ft, ftKey)}
+                  {showTag && tagRow(ft, ftKey, f.key, lang === 'ja' ? f.ja : f.en)}
                 </div>
               );
             })}
@@ -563,7 +615,7 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
       {view === 'form' && (<>
       <button
         onClick={() => setOpenSecs(prev => ({ ...prev, _custom: !prev._custom }))}
-        className="w-full flex items-center gap-1.5 text-[0.6875rem] font-bold font-mono mb-[0.4375rem] mt-3.5 cursor-pointer bg-transparent border-none p-0 text-left group"
+        className="w-full flex items-center gap-1.5 text-[.8125rem] font-bold font-sans mb-2 mt-4 cursor-pointer bg-transparent border-none p-0 text-left group"
       >
         <span style={{ color: char.color }}>✏️ {lang === 'ja' ? 'カスタム項目' : 'Custom Fields'}</span>
         <span className="flex-1 border-b border-line mx-1" />
@@ -577,7 +629,7 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
             const showTag = showTagFields || !!ft?.tags;
             return (
               <div key={f.id}>
-                <div className="flex gap-2 mb-[0.3125rem] items-start">
+                <div className="flex gap-2 mb-1.5 items-start">
                   <span className="text-muted text-xs font-mono w-[7.5rem] flex-shrink-0 leading-tight flex items-center gap-0.5">
                     <span className="break-all flex-1 leading-tight">{f.label}</span>
                     <button onClick={() => removeCustomField(f.id)}
@@ -600,7 +652,7 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
                     {lang === 'ja' ? (f.multi ? '1行' : '複数行') : (f.multi ? 'Single' : 'Multi')}
                   </button>
                 </div>
-                {showTag && tagRow(ft, ftKey)}
+                {showTag && tagRow(ft, ftKey, "custom", f.label)}
               </div>
             );
           })}
@@ -612,6 +664,7 @@ export default function ProfileSheet({ char, lang, onUpdate }) {
         </>
       )}
       </>)}
+      <ComposeNote char={char} rows={candidates} lang={lang} previewOutput={previewOutput} onApply={onApply} />
     </div>
   );
 }

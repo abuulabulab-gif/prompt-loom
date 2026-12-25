@@ -1,12 +1,12 @@
 import { useState, useMemo } from "react";
+import ComposeNote from "./ComposeNote.jsx";
 import { uid } from "../data/constants.js";
-import { destinationId, noteBlocks, insertNoteTags } from "./noteBlocks.js";
+import { destinationId, noteBlocks, insertNoteTags, noteReason, noteStatus } from "./noteBlocks.js";
 
-export default function TagMap({ char, lang, onUpdate, blocks, draft, setDraft }) {
+export default function TagMap({ char, lang, onUpdate, blocks, draft, setDraft, previewOutput, onApply }) {
   const tagMap = (char.tagMap || []).map(row => row.targetBlock === 'feature'
     ? { ...row, targetBlock: destinationId(row.targetBlock) } : row);
   const [copyNotice, setCopyNotice] = useState('');
-  const [insertedRow, setInsertedRow] = useState(null);
   const [lastBlock, setLastBlock] = useState('face');
   const toggleForm = () => setDraft(draft ? null : { label: '', promptTags: '', targetBlock: lastBlock, notes: '' });
 
@@ -39,11 +39,6 @@ export default function TagMap({ char, lang, onUpdate, blocks, draft, setDraft }
     }
   };
 
-  const insertToBlock = row => {
-    if (!insertNoteTags(blocks, row.targetBlock, row.promptTags, onUpdate, lang)) return;
-    setInsertedRow(row.id);
-    setTimeout(() => setInsertedRow(null), 1500);
-  };
 
   const sorted = [...tagMap.filter(r => r.pinned), ...tagMap.filter(r => !r.pinned)];
   const fields = lang === 'ja'
@@ -104,8 +99,7 @@ export default function TagMap({ char, lang, onUpdate, blocks, draft, setDraft }
             </div>
           </div>
           <button onClick={addRow}
-            style={{ background: char.color, color: '#000' }}
-            className="border-none rounded-md px-3.5 py-[0.3125rem] text-[0.6875rem] font-bold cursor-pointer">
+            className="note-build" disabled={!draft.label.trim()}>
             {lang === 'ja' ? '追加' : 'Add'}
           </button>
         </div>
@@ -133,7 +127,9 @@ export default function TagMap({ char, lang, onUpdate, blocks, draft, setDraft }
               </tr>
             </thead>
             <tbody className="max-[599px]:block">
-              {sorted.map(row => (
+              {sorted.map(row => {
+                const status = row.promptTags?.trim() && noteStatus(blocks.find(b => b.id === row.targetBlock), row.promptTags);
+                return (
                 <tr key={row.id} className="border-b border-line hover:bg-surfalt/50 max-[599px]:grid max-[599px]:grid-cols-[auto_minmax(0,1fr)] max-[599px]:mb-3 max-[599px]:rounded-lg max-[599px]:bg-surface max-[599px]:p-2">
                   <td className="py-1 pr-1">
                     <button onClick={() => updateRow(row.id, { pinned: !row.pinned })}
@@ -172,15 +168,13 @@ export default function TagMap({ char, lang, onUpdate, blocks, draft, setDraft }
                   </td>
                   <td className="py-1 max-[599px]:row-start-1 max-[599px]:col-start-2">
                     <div className="flex gap-1 items-center justify-end">
-                      <button onClick={() => insertToBlock(row)}
-                        disabled={!row.promptTags?.trim() || !charBlockIds.has(row.targetBlock)}
+                      <button onClick={() => insertNoteTags(blocks, row.targetBlock, row.promptTags, onUpdate, lang)}
+                        disabled={!row.promptTags?.trim() || !!status}
                         aria-label={lang === 'ja' ? `「${blockLabel(row.targetBlock)}」ブロックに追加` : `Add to ${blockLabel(row.targetBlock)} block`}
                         style={charBlockIds.has(row.targetBlock) ? { borderColor: char.color + '60', color: char.color } : undefined}
-                        title={!charBlockIds.has(row.targetBlock)
-                          ? (lang === 'ja' ? 'ブロックが存在しません' : 'Block no longer exists')
-                          : (lang === 'ja' ? `「${blockLabel(row.targetBlock)}」ブロックに追加` : `Add to ${blockLabel(row.targetBlock)} block`)}
+                        title={noteReason(status, lang) || (lang === 'ja' ? `「${blockLabel(row.targetBlock)}」ブロックに追加` : `Add to ${blockLabel(row.targetBlock)} block`)}
                         className={`${action} font-semibold disabled:opacity-30`}>
-                        {insertedRow === row.id ? '✓' : '→'}
+                        {status === 'present' ? '✓' : status ? '–' : '→'}
                       </button>
                       <button onClick={() => copyTags(row)} disabled={!row.promptTags?.trim()}
                         style={{ borderColor: char.color + '60', color: char.color }}
@@ -193,7 +187,8 @@ export default function TagMap({ char, lang, onUpdate, blocks, draft, setDraft }
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           <div className="text-muted text-[0.625rem] font-mono mt-2">
@@ -201,6 +196,10 @@ export default function TagMap({ char, lang, onUpdate, blocks, draft, setDraft }
           </div>
         </div>
       )}
+      <ComposeNote char={char} lang={lang} previewOutput={previewOutput} onApply={onApply}
+        rows={sorted.filter(r => r.promptTags?.trim()).map(r => ({
+          id: r.id, label: r.label, tags: r.promptTags, block: r.targetBlock
+        }))} />
     </div>
   );
 }

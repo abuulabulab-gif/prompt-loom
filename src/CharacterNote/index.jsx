@@ -9,7 +9,7 @@ const TABS = [
   { id: 'tagmap',  icon: '🗂️', ja: 'タグ対応表',    en: 'Tag Map' },
 ];
 
-export default function CharacterNote({ char, characters, visible = true, lang, activeTool, posText, negText, onUpdateChar, onRestoreBlocks }) {
+export default function CharacterNote({ char, characters, visible = true, lang, activeTool, posText, negText, onUpdateChar, onRestoreBlocks, previewOutput, onApply }) {
   const [tab, setTab] = useState(() => {
     const saved = sessionStorage.getItem('loom_noteTab');
     return TABS.some(t => t.id === saved) ? saved : 'profile';
@@ -51,7 +51,7 @@ export default function CharacterNote({ char, characters, visible = true, lang, 
       </div>
 
       {tab === 'profile' && (
-        <ProfileSheet char={char} lang={lang} onUpdate={onUpdateChar} />
+        <ProfileSheet previewOutput={previewOutput} onApply={onApply} char={char} lang={lang} onUpdate={onUpdateChar} />
       )}
       {tab === 'log' && (
         <PromptLog
@@ -63,7 +63,7 @@ export default function CharacterNote({ char, characters, visible = true, lang, 
         />
       )}
       {tab === 'tagmap' && (
-        <TagMap char={char} lang={lang} onUpdate={onUpdateChar} blocks={char.blocks || []}
+        <TagMap previewOutput={previewOutput} onApply={onApply} char={char} lang={lang} onUpdate={onUpdateChar} blocks={char.blocks || []}
           draft={drafts.row} setDraft={row => setDraft('row', row)} />
       )}
     </div>

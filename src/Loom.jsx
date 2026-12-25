@@ -149,6 +149,17 @@ const applyBlockSnapshot = (blocks, texts, enabled) => blocks.map(b => {
 });
 
 // Map<tagLower, 'error'|'warn'> — 'error' wins if a tag appears in both levels
+function promptParts(blocks) {
+  const outputBlocks = blocks.map(b => {
+    const text = dedupeTags(b.text || '');
+    return text === b.text ? b : { ...b, text };
+  });
+  const posText = outputBlocks.filter(b => b.enabled !== false && b.id !== 'negative' && b.text.trim()).map(b => b.text.trim()).join(', ');
+  const negBlock = outputBlocks.find(b => b.id === 'negative');
+  const negText = negBlock?.enabled !== false ? negBlock?.text?.trim() || '' : '';
+  return { outputBlocks, posText, negText };
+}
+
 function getConflictTagMap(conflicts) {
   const m = new Map();
   for (const c of conflicts) {
@@ -1068,13 +1079,7 @@ export default function Loom() {
 
   // ── Output computation ──
   // ロックや手入力の原文を保ち、出力時だけ同じ欄の重複を除く。
-  const outputBlocks = useMemo(() => blocks.map(b => {
-    const text = dedupeTags(b.text || '');
-    return text === b.text ? b : { ...b, text };
-  }), [blocks]);
-  const posText = outputBlocks.filter(b => b.enabled !== false && b.id !== 'negative' && b.text.trim()).map(b => b.text.trim()).join(', ');
-  const negBlock = outputBlocks.find(b => b.id === 'negative');
-  const negText = negBlock?.enabled !== false ? negBlock?.text?.trim() || '' : '';
+  const { outputBlocks, posText, negText } = useMemo(() => promptParts(blocks), [blocks]);
 
   const tool = TOOLS.find(t => t.id === activeTool) || TOOLS[0];
   const suffix = toolSuffixes[activeTool] || '';
@@ -1087,6 +1092,30 @@ export default function Loom() {
     return text;
   };
   const finalPosText = formatPositive(posText);
+  const previewNote = (next, changed) => {
+    const parts = promptParts(next);
+    const preview = [];
+    if (changed.some(b => b.id !== 'negative')) {
+      preview.push({ label: lang === 'ja' ? '反映後のプロンプト' : 'Prompt preview', text: formatPositive(parts.posText) });
+    }
+    if (changed.some(b => b.id === 'negative')) {
+      preview.push({ label: lang === 'ja' ? 'ネガティブ' : 'Negative', text: parts.negText });
+    }
+    return preview;
+  };
+  const applyNote = (next, changed) => {
+    updateChar(activeCharId, { blocks: next });
+    setMainTab('editor');
+    setFocusBlockId(null);
+    setOutputTab(changed.some(b => b.id !== 'negative') ? 'positive' : 'negative');
+    setOutputExpanded(true);
+    setAnalyzeOpen(false);
+    setTagSuggestOpen(false);
+    requestAnimationFrame(() => {
+      document.querySelector('.loom-output')?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    });
+  };
 
   const naturalText = naturalLang === 'ja' ? toNaturalJa(outputBlocks) : toNaturalEn(outputBlocks);
   // 古い応答が切替先に届いても反映しない。同じ文章の別キャラも区別する。
@@ -1695,7 +1724,11 @@ export default function Loom() {
             <div className="loom-subtitle text-[0.5625rem] text-muted tracking-[0.08em]">The Prompt Weaving Studio</div>
           </div>
         </div>
-        <div className="flex-1" />
+        <div className="flex-1 min-w-0 loom-save-slot">
+          {mainTab === 'note' && savedCurrentEdit && <div role="status" className="loom-note-saved">
+            <span aria-hidden="true">✓</span><span>{lang === 'ja' ? '保存済み' : 'Saved'}</span>
+          </div>}
+        </div>
         {/* ☕ Donate */}
         <button
           onClick={() => setSupportOpen(true)}
@@ -1938,7 +1971,10 @@ export default function Loom() {
         <div className="flex gap-1.5 items-center shrink-0">
         {isMobile && <button aria-expanded={charPanelOpen} onClick={() => setCharPanelOpen(p => !p)} className="bg-transparent border border-dim rounded-[0.3125rem] text-muted cursor-pointer text-[0.6875rem] px-[0.5625rem] py-1 flex-shrink-0 whitespace-nowrap">{charPanelOpen ? '▲' : '▼'} {lang === 'ja' ? '詳細' : 'Info'}</button>}
         {['editor', 'note'].map(tab => (
-          <button key={tab} aria-pressed={mainTab === tab} onClick={() => setMainTab(tab)}
+          <button key={tab} aria-pressed={mainTab === tab} onClick={() => {
+            if (tab === 'note') setCharPanelOpen(false);
+            setMainTab(tab);
+          }}
             className="rounded-md px-2.5 py-1.5 text-xs text-muted border border-line aria-pressed:bg-tint-accent aria-pressed:border-accent aria-pressed:text-accent aria-pressed:font-bold">
             {tab === 'editor' ? (lang === 'ja' ? '🧩 エディタ' : '🧩 Editor') : (lang === 'ja' ? '📖 キャラノート' : '📖 Note')}
           </button>
@@ -2209,7 +2245,7 @@ export default function Loom() {
 
       {/* ── CHARACTER NOTE ── */}
       {activeChar && (
-        <CharacterNote visible={mainTab === 'note'} characters={characters}
+        <CharacterNote previewOutput={previewNote} onApply={applyNote} visible={mainTab === 'note'} characters={characters}
           char={{ ...activeChar, color: charColor(activeChar.color) }}
           lang={lang}
           activeTool={activeTool}
@@ -2737,7 +2773,7 @@ export default function Loom() {
       {/* ── OUTPUT BAR ── */}
       {mainTab === 'note' ? null : /* output bar shown only in editor mode */
       <div
-        className="loom-output fixed bottom-0 left-0 right-0 z-[100] bg-surface border-t-2 border-output-border flex flex-col"
+        tabIndex={-1} className="loom-output fixed bottom-0 left-0 right-0 z-[100] bg-surface border-t-2 border-output-border flex flex-col"
         style={{ height: outputExpanded ? outputHeight : undefined }}
       >
         {/* Drag handle — visible only when expanded */}
@@ -3236,7 +3272,7 @@ export default function Loom() {
       )}
 
       {/* ── SAVE TOAST ── */}
-      {(savedCurrentEdit || saveFailed) && (
+      {((mainTab !== 'note' && savedCurrentEdit) || saveFailed) && (
         <div className={`fixed z-[500] flex justify-center pointer-events-none ${saveFailed ? "top-[6rem] left-0 right-0" : "bottom-3 right-1"}`}>
           <div key={saveFailed ? 'err' : 'saved'} role={saveFailed ? 'alert' : 'status'}
             className="mx-3 px-3.5 py-[0.4375rem] rounded-[1.25rem] text-center text-xs font-semibold shadow-lg"
