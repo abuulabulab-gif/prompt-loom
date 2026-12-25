@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.13.1',
+    ja: '設定シートの操作ボタンを画面幅に合わせて整列しました。テキストや表のコピーが許可されていないときは、手動でコピーできる欄を開きます。',
+    en: 'Profile controls now line up at each screen size. If clipboard access is blocked, a selectable field opens for copying text or tables manually.',
+  },
+  {
     v: 'v2.13.0',
     ja: 'キャラノートの設定シートやタグ対応表から、項目を選んでプロンプトをまとめて組み立てられます。反映前に入れ先と出力を確認できます。',
     en: 'Build a prompt from selected Profile or Tag Map entries in Character Notes. Review destinations and preview the result before applying.',

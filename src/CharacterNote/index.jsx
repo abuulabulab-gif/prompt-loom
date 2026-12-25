@@ -38,14 +38,14 @@ export default function CharacterNote({ char, characters, visible = true, lang, 
   return (
     <div key={char.id} className="max-w-[47.5rem] mx-auto px-3.5 py-[0.8125rem]">
       {/* Sub-tab bar */}
-      <div className="flex gap-1 mb-4 flex-wrap">
+      <div className="note-tabs flex gap-1 mb-4 flex-wrap">
         {TABS.map(t => (
           <button key={t.id} aria-pressed={tab === t.id}
             onClick={() => { sessionStorage.setItem('loom_noteTab', t.id); setTab(t.id); }}
             style={tab === t.id ? { background: char.color + '22', borderColor: char.color, color: char.color } : undefined}
-            className={`rounded-[0.4375rem] px-2 py-2 text-xs font-mono cursor-pointer transition-all duration-[120ms] ${tab === t.id ? 'font-bold border' : 'border border-dim text-muted'}`}
+            className={`rounded-[0.4375rem] px-2 py-2 max-[399px]:grow max-[399px]:px-1 max-[399px]:min-h-10 text-xs font-mono cursor-pointer transition-all duration-[120ms] ${tab === t.id ? 'font-bold border' : 'border border-dim text-muted'}`}
           >
-            {t.icon} {lang === 'ja' ? t.ja : t.en}
+            <span className="max-[369px]:hidden">{t.icon} </span>{lang === 'ja' ? t.ja : t.en}
           </button>
         ))}
       </div>

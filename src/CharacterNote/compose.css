@@ -89,7 +89,21 @@
 .note-review-panel > header, .note-review-panel > footer { flex-shrink: 0; }
 .loom-profile input, .loom-profile textarea, .loom-profile select { scroll-margin-block: 7rem 5rem; }
 .loom-profile [id^="profile-"] { scroll-margin-top: 6.5rem; }
-.loom-profile-tools button, .loom-profile-tools select { min-height: 2rem; font-size: .72rem; }
+.loom-profile-tools { grid-template-columns: 1fr 1fr 1.32fr 1fr 1.1fr .94fr; }
+.loom-profile-tools button, .loom-profile-tools select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.15rem;
+  padding-inline: .3rem;
+  line-height: 1.45;
+  font-family: inherit;
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+.loom-profile-tools button:hover { background-color: rgb(var(--tint-accent)); color: rgb(var(--c-blue)); }
+.loom-profile-tools button:nth-last-child(-n+2) { background-color: rgb(var(--surface)); }
+@media (max-width: 759px) { .loom-profile-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 519px) { .loom-profile-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .loom-profile input:focus-visible, .loom-profile textarea:focus-visible, .loom-profile select:focus-visible {
   outline: 2px solid rgb(var(--c-blue)); outline-offset: -1px;
 }
@@ -100,8 +114,6 @@
   .note-dock { gap: .4rem; padding: .4rem .5rem; }
   .note-build { padding-inline: .65rem; }
   .loom-profile input, .loom-profile textarea, .loom-profile select { scroll-margin-top: 12rem; }
-  .loom-profile-tools button, .loom-profile-tools select { flex: 1 0 auto; }
-  .loom-profile-tools .flex-1 { display: none; }
 }
 @media (max-height: 430px) {
   .loom-dialog.note-review[open] { padding: .3rem; }

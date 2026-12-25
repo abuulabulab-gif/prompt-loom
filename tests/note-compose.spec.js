@@ -160,3 +160,41 @@ test('tag map can send only negative tags with no overflow or covered actions at
   await expect(output(page)).toContainText(preview);
   await expect(output(page)).toContainText('blue ribbon');
 });
+
+test('profile toolbar keeps even rows and offers selectable text when clipboard access is denied', async ({page}) => {
+  await openEditor(page);
+  await note(page).click();
+  const tools = page.locator('.loom-profile-tools');
+  for (const [width, columns] of [[320,2],[390,2],[520,3],[600,3],[759,3],[760,6],[1366,6],[1920,6]]) {
+    await page.setViewportSize({width,height:760});
+    const tabTops = await page.locator('.note-tabs button').evaluateAll(tabs => tabs.map(t => t.getBoundingClientRect().top));
+    expect(new Set(tabTops).size, 'tabs at ' + width).toBe(1);
+    const counts = await tools.evaluate(bar => {
+      const rows = {};
+      for (const child of bar.children) {
+        const top = child.getBoundingClientRect().top;
+        rows[top] = (rows[top] || 0) + 1;
+        if (child.scrollWidth > child.clientWidth + 1) return ['overflow'];
+      }
+      return Object.values(rows);
+    });
+    expect(counts, String(width)).toEqual(Array(6/columns).fill(columns));
+  }
+  await page.setViewportSize({width:320,height:640});
+  await page.getByLabel('髪色・ヘアスタイル',{exact:true}).fill('銀髪');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: async () => { throw new DOMException('blocked', 'NotAllowedError'); } },
+  }));
+  for (const [action, expected] of [['テキストをコピー','髪色・ヘアスタイル: 銀髪'],['表をコピー','髪色・ヘアスタイル\t銀髪']]) {
+    await page.getByRole('button', {name:action}).click();
+    const dialog = page.getByRole('dialog', {name:'手動でコピー'});
+    const content = dialog.getByRole('textbox');
+    await expect(content).toBeFocused();
+    expect(await content.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd))).toContain(expected);
+    await page.keyboard.press('Escape');
+  }
+  await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copiedText = text; }; });
+  await page.getByRole('button', {name:'表をコピー'}).click();
+  expect(await page.evaluate(() => window.copiedText)).toContain('髪色・ヘアスタイル\t銀髪');
+  await expect(page.getByRole('button',{name:/コピー済み/})).toBeVisible();
+});

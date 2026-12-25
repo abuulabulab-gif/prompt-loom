@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { uid } from "../data/constants.js";
+import Dialog from "../components/Dialog.jsx";
 import ComposeNote from "./ComposeNote.jsx";
 import { destinationId, noteBlocks, insertNoteTags, defaultBlock, fieldDictionary, mappedFields, noteStatus, noteReason } from "./noteBlocks.js";
 
@@ -215,7 +216,25 @@ export default function ProfileSheet({ char, lang, onUpdate, previewOutput, onAp
     SECTIONS.forEach(sec => { s[sec.id] = DEFAULT_OPEN.has(sec.id); });
     return s;
   });
-  const [copied, setCopied] = useState(false); // false | 'text' | 'tsv'
+  const [copyResult, setCopyResult] = useState(null);
+  const copyRequest = useRef(0);
+  const copied = copyResult?.type;
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopyResult(null), 1800);
+    return () => clearTimeout(timer);
+  }, [copied, copyResult]);
+
+  const copySheet = async (type, lines) => {
+    const request = ++copyRequest.current;
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      if (request === copyRequest.current) setCopyResult({ type });
+    } catch {
+      if (request === copyRequest.current) setCopyResult({ manual: text });
+    }
+  };
   // ★一覧モード（2026-08-06・ABUU「スプレッドシートやドキュメントみたいにサクッとまとめられるよう」）
   //   ＝全節・全項目をアコーディオン無しで1画面に並べ、Enterで次の欄へ飛ぶ書き込み特化ビュー
   const [view, setView] = useState(() => {
@@ -333,9 +352,7 @@ export default function ProfileSheet({ char, lang, onUpdate, previewOutput, onAp
       const blk  = ft?.block ? blockLabel(ft.block) : '';
       if (val || tags) lines.push(`${esc(cf.label)}\t${val}\t${tags}\t${blk}`);
     }
-    navigator.clipboard.writeText(lines.join('\n')).then(() => {
-      setCopied('tsv'); setTimeout(() => setCopied(false), 1800);
-    });
+    copySheet('tsv', lines);
   };
 
   // ── Editor → fieldTags import ──────────────────────────────────────────
@@ -389,9 +406,7 @@ export default function ProfileSheet({ char, lang, onUpdate, previewOutput, onAp
       lines.push('▶ ' + (lang === 'ja' ? 'カスタム項目' : 'Custom Fields'));
       cf.forEach(f => lines.push(`${f.label}: ${f.value.replace(/\n+/g, ' ')}`));
     }
-    navigator.clipboard.writeText(lines.join('\n')).then(() => {
-      setCopied('text'); setTimeout(() => setCopied(false), 1800);
-    });
+    copySheet('text', lines);
   };
 
   const jumpSection = id => {
@@ -440,8 +455,19 @@ export default function ProfileSheet({ char, lang, onUpdate, previewOutput, onAp
 
   return (
     <div className="loom-profile">
+      {copyResult?.manual && <Dialog label={lang === 'ja' ? '手動でコピー' : 'Copy manually'} onClose={() => setCopyResult(null)}>
+        <div className="w-full max-w-lg bg-surface p-4 rounded-xl max-h-full overflow-auto">
+          <p role="alert" className="mb-3 text-sm">
+            {lang === 'ja' ? '自動でコピーできませんでした。下の内容を選択してコピーしてください。' : 'Clipboard unavailable. Select and copy the text below.'}
+          </p>
+          <textarea readOnly value={copyResult.manual} data-initial-focus onFocus={e => e.target.select()}
+            aria-label={lang === 'ja' ? 'コピーする内容' : 'Text to copy'}
+            className="bg-bg w-full rounded-md border border-line p-2 font-mono text-xs h-36 max-h-[36dvh]" />
+          <button className="note-secondary mt-2" onClick={() => setCopyResult(null)}>{lang === 'ja' ? '閉じる' : 'Close'}</button>
+        </div>
+      </Dialog>}
       {/* ── Toolbar ── */}
-      <div className="loom-profile-tools flex gap-1.5 flex-wrap items-center mb-3">
+      <div className="loom-profile-tools grid gap-1.5 mb-3">
         <select value="" onChange={e => jumpSection(e.target.value)}
           aria-label={lang === 'ja' ? '項目へ移動' : 'Jump to section'}
           className="max-w-full w-28 text-xs text-fg px-2 rounded-md bg-surface border border-line cursor-pointer">
@@ -457,7 +483,7 @@ export default function ProfileSheet({ char, lang, onUpdate, previewOutput, onAp
           className={`rounded-md px-[0.5625rem] py-1 text-[0.625rem] font-mono cursor-pointer border transition-all ${showTagFields && view === 'form' ? 'font-bold' : 'border-dim text-muted'}`}
           title={lang === 'ja' ? '全フィールドのAIタグ入力欄を表示/非表示' : 'Show / hide AI tag rows for all fields'}
         >
-          🏷 {lang === 'ja' ? (showTagFields && view === 'form' ? 'タグ欄を閉じる' : 'タグ欄を開く') : (showTagFields && view === 'form' ? 'Hide tags' : 'Show tags')}
+          {lang === 'ja' ? (showTagFields && view === 'form' ? 'タグ欄を閉じる' : 'タグ欄を開く') : (showTagFields && view === 'form' ? 'Hide tags' : 'Show tags')}
         </button>
 
         <button
@@ -465,7 +491,7 @@ export default function ProfileSheet({ char, lang, onUpdate, previewOutput, onAp
           className="border border-dim rounded-md px-[0.5625rem] py-1 text-[0.625rem] font-mono cursor-pointer bg-transparent text-muted"
           title={lang === 'ja' ? 'エディタの各ブロック内容でタグ欄を上書き（ブロック設定済み欄のみ）' : 'Overwrite tag rows from current editor blocks (only rows with a block set)'}
         >
-          🔄 {lang === 'ja' ? 'エディタから取り込む' : 'Import from editor'}
+          {lang === 'ja' ? 'エディタから取り込む' : 'Import from editor'}
         </button>
 
         <button
@@ -483,8 +509,6 @@ export default function ProfileSheet({ char, lang, onUpdate, previewOutput, onAp
             : `⊞ ${lang === 'ja' ? '一覧で編集' : 'Grid'}`}
         </button>
 
-        <div className="flex-1" />
-
         <button
           onClick={copyProfile}
           style={copied === 'text' ? { borderColor: char.color + '60', color: char.color } : undefined}
@@ -492,7 +516,7 @@ export default function ProfileSheet({ char, lang, onUpdate, previewOutput, onAp
         >
           {copied === 'text'
             ? `✓ ${lang === 'ja' ? 'コピー済み' : 'Copied!'}`
-            : `📋 ${lang === 'ja' ? 'テキスト' : 'Text'}`}
+            : (lang === 'ja' ? 'テキストをコピー' : 'Copy text')}
         </button>
 
         <button
@@ -503,7 +527,7 @@ export default function ProfileSheet({ char, lang, onUpdate, previewOutput, onAp
         >
           {copied === 'tsv'
             ? `✓ ${lang === 'ja' ? 'コピー済み' : 'Copied!'}`
-            : `📊 ${lang === 'ja' ? 'スプレッドシート用' : 'Spreadsheet'}`}
+            : (lang === 'ja' ? '表をコピー' : 'Copy table')}
         </button>
       </div>
 
