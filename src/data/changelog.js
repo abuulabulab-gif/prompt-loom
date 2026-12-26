@@ -4,6 +4,11 @@
 
 export const CHANGELOG = [
   {
+    v: 'v2.13.2',
+    ja: '横向きのスマホや高さの低い窓でも、出力欄を開いたままタグを編集できます。窓を小さくした後も、表示中の位置から出力欄の高さを調整できます。',
+    en: 'Keep editing tags with the output panel open in landscape or short windows. After resizing a window, drag from the visible edge of the panel to adjust its height.',
+  },
+  {
     v: 'v2.13.1',
     ja: '設定シートの操作ボタンを画面幅に合わせて整列しました。テキストや表のコピーが許可されていないときは、手動でコピーできる欄を開きます。',
     en: 'Profile controls now line up at each screen size. If clipboard access is blocked, a selectable field opens for copying text or tables manually.',

@@ -1334,7 +1334,22 @@ export default function Loom() {
     }
   }, [activeTool]);
 
-  const startOutputDrag = useOutputDrag(outputHeight, setOutputHeight);
+  const startOutputDrag = useOutputDrag(setOutputHeight);
+  const outputRef = useRef(null);
+  useLayoutEffect(() => {
+    const panel = outputRef.current;
+    if (!panel) return;
+    // Reserve the visible height, including wrapped controls and the collapsed state.
+    const root = document.documentElement;
+    const update = () => root.style.setProperty('--loom-panel-height', panel.offsetHeight + 'px');
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(panel);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--loom-panel-height');
+    };
+  }, [loaded, mainTab]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -1692,10 +1707,10 @@ export default function Loom() {
   );
 
   return (
-    <div className="bg-bg text-fg min-h-screen font-sans" style={{ paddingBottom: mainTab === 'note' ? 16 : outputExpanded ? outputHeight : 96 }}>
+    <div className="bg-bg text-fg min-h-screen font-sans" style={{ paddingBottom: 'var(--loom-panel-height, 16px)' }}>
 
       {/* ── HEADER ── */}
-      <div className="bg-surface border-b border-line sticky top-0 z-50">
+      <div className="loom-top bg-surface border-b border-line sticky top-0 z-50">
         <div className="loom-header max-w-[58.33rem] mx-auto px-3.5 py-2 flex items-center gap-1.5 flex-wrap">
         <div className="flex items-center gap-2">
           <button
@@ -2773,7 +2788,7 @@ export default function Loom() {
       {/* ── OUTPUT BAR ── */}
       {mainTab === 'note' ? null : /* output bar shown only in editor mode */
       <div
-        tabIndex={-1} className="loom-output fixed bottom-0 left-0 right-0 z-[100] bg-surface border-t-2 border-output-border flex flex-col"
+        ref={outputRef} tabIndex={-1} className="loom-output fixed bottom-0 left-0 right-0 z-[100] bg-surface border-t-2 border-output-border flex flex-col"
         style={{ height: outputExpanded ? outputHeight : undefined }}
       >
         {/* Drag handle — visible only when expanded */}
@@ -3294,7 +3309,7 @@ export default function Loom() {
       {/* ── Stacked toast container (bottom-right) ── */}
       <div
         className="fixed z-[500] right-4 flex flex-col-reverse gap-2"
-        style={{ bottom: (outputExpanded ? outputHeight : 80) + 12 }}
+        style={{ bottom: 'calc(var(--loom-panel-height, 0px) + 12px)' }}
       >
         {badShare && (
           <div role="alert" className="flex gap-2 bg-surface border border-line rounded-lg shadow-xl px-3 py-2 text-fg text-xs max-w-[17.5rem]">

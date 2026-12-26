@@ -1,7 +1,7 @@
 {
   "name": "loom",
   "private": true,
-  "version": "2.13.1",
+  "version": "2.13.2",
   "type": "module",
   "description": "LOOM — The Prompt Weaving Studio for prompt-loom.com",
   "scripts": {

@@ -156,7 +156,15 @@ button:not(:disabled):active { filter: brightness(.88); }
 button:disabled { cursor: not-allowed; }
 [id^="block-"] { scroll-margin-block-start: 7rem; }
 .loom-header > button, .loom-header > div > button { min-height: 2rem; font-size: .71875rem; padding-inline: .4rem; }
-.loom-output { max-height: 70dvh; box-shadow: 0 -4px 18px rgb(5 12 35 / .12); }
+html:has(.loom-output) { scroll-padding-bottom: var(--loom-panel-height, 0px); }
+.loom-output {
+  max-height: min(70dvh, max(50dvh, 100dvh - 18rem));
+  box-shadow: 0 -4px 18px rgb(5 12 35 / .12);
+}
+@media (max-height: 32rem) {
+  .loom-top.sticky { position: relative; }
+  [id^="block-"] { scroll-margin-block-start: .5rem; }
+}
 .loom-output > div:last-child { scrollbar-width: thin; overscroll-behavior: contain; }
 .loom-characters select { max-width: 9rem; }
 .loom-random button {
